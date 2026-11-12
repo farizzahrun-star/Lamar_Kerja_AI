@@ -33,3 +33,4 @@ Thumbs.db
 Training/outputs/
 Training/llama.cpp/
 Training/results/
+*.agents
