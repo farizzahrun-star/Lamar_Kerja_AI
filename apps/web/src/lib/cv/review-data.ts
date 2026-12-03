@@ -7,6 +7,7 @@ import type {
   CvReviewSuggestion,
 } from "@/lib/cv/review-types";
 import { loadProfileBundle } from "@/lib/profile-data";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -45,7 +46,7 @@ export async function loadCvReviewData(
   ]);
 
   for (const result of [cvsResult, runsResult, suggestionsResult]) {
-    if (result.error) throw result.error;
+    if (result.error) throwSupabaseError("cvReview.loadData", result.error);
   }
 
   if (!cvsResult.data?.length) {
@@ -118,6 +119,6 @@ export async function countPendingSuggestions(
     .eq("user_id", userId)
     .eq("status", "pending");
 
-  if (error) throw error;
+  if (error) throwSupabaseError("cvReview.countPendingSuggestions", error);
   return count ?? 0;
 }

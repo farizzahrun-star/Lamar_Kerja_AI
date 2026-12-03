@@ -15,6 +15,7 @@ import {
 import type { JobDetailData, JobFeedItem, JobsFeedResponse } from "@/lib/phase2-types";
 import { ensureUserPreferences } from "@/lib/preferences/data";
 import { buildPlatformStatusSummary } from "@/lib/runner/platform-status";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -44,7 +45,7 @@ export async function getUserDailyQuota(
     .gte("queued_at", startIso)
     .lt("queued_at", endIso);
 
-  if (error) throw error;
+  if (error) throwSupabaseError("jobs.getUserDailyQuota", error);
 
   const used = count ?? 0;
   const limit = settings.apply_daily_limit;
@@ -86,7 +87,7 @@ export async function loadJobsFeed(
   ]);
 
   for (const res of [userInterestsRes, sourcesRes, runsRes, snapshotDatesRes]) {
-    if (res.error) throw res.error;
+    if (res.error) throwSupabaseError("jobs.loadFeedMeta", res.error);
   }
 
   const availableDates = [
@@ -116,7 +117,7 @@ export async function loadJobsFeed(
         .from("job_snapshots")
         .select("job_id")
         .eq("snapshot_date", activeSnapshotDate);
-      if (snapError) throw snapError;
+      if (snapError) throwSupabaseError("jobs.loadSnapshotIds", snapError);
       candidateJobIds = (snapshotRows ?? []).map((row) => row.job_id);
     }
   }
@@ -174,8 +175,8 @@ export async function loadJobsFeed(
       .neq("status", "cancelled"),
   ]);
 
-  if (jobsRes.error) throw jobsRes.error;
-  if (appsRes.error) throw appsRes.error;
+  if (jobsRes.error) throwSupabaseError("jobs.loadJobs", jobsRes.error);
+  if (appsRes.error) throwSupabaseError("jobs.loadUserApplications", appsRes.error);
 
   const appByJobId = new Map(
     (appsRes.data ?? []).map((app) => [
@@ -317,8 +318,8 @@ export async function loadJobDetail(
     getUserDailyQuota(supabase, userId),
   ]);
 
-  if (jobRes.error) throw jobRes.error;
-  if (appRes.error) throw appRes.error;
+  if (jobRes.error) throwSupabaseError("jobs.loadDetail.job", jobRes.error);
+  if (appRes.error) throwSupabaseError("jobs.loadDetail.application", appRes.error);
   if (!jobRes.data) return null;
 
   const row = jobRes.data;

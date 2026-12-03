@@ -10,6 +10,7 @@ import { logEvent } from "@/lib/log";
 import type { RunnerDashboardData, RunnerTokenItem } from "@/lib/phase2-types";
 import { buildPlatformStatusSummary } from "@/lib/runner/platform-status";
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -47,7 +48,7 @@ export async function loadRunnerDashboard(
   ]);
 
   for (const res of [runnersRes, sourcesRes, runsRes]) {
-    if (res.error) throw res.error;
+    if (res.error) throwSupabaseError("runner.loadDashboard", res.error);
   }
 
   const runs = runsRes.data ?? [];
@@ -84,7 +85,7 @@ export async function createUserRunner(
     .select("id, name, last_seen_at, revoked_at, created_at")
     .single();
 
-  if (error) throw error;
+  if (error) throwSupabaseError("runner.createToken", error);
 
   await recordAuditLog({
     actorId: userId,
@@ -114,7 +115,7 @@ export async function revokeUserRunner(
     .select("id, name, last_seen_at, revoked_at, created_at")
     .maybeSingle();
 
-  if (error) throw error;
+  if (error) throwSupabaseError("runner.revokeToken", error);
   if (!data) return null;
 
   await recordAuditLog({
@@ -141,7 +142,7 @@ export async function toggleJobSourceEnabled(params: {
     .select("*")
     .maybeSingle();
 
-  if (error) throw error;
+  if (error) throwSupabaseError("runner.toggleJobSource", error);
   if (!data) return null;
 
   await recordAuditLog({

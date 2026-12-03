@@ -12,6 +12,7 @@ import {
 } from "@lamarkerja/shared";
 
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 
 const STALE_CLAIM_MS = 2 * 60 * 60 * 1000;
 
@@ -29,7 +30,7 @@ export async function generateDailyPlanFromDb(runDate: string): Promise<DailySea
   ]);
 
   for (const res of [sourcesRes, userInterestsRes, profilesRes]) {
-    if (res.error) throw res.error;
+    if (res.error) throwSupabaseError("runnerTasks.generateDailyPlan", res.error);
   }
 
   const enabledPlatforms = (sourcesRes.data ?? [])
@@ -61,7 +62,7 @@ async function loadKnownJobFingerprints(): Promise<KnownJobFingerprints> {
     .order("last_seen_at", { ascending: false })
     .limit(500);
 
-  if (error) throw error;
+  if (error) throwSupabaseError("runnerTasks.loadKnownFingerprints", error);
 
   const externalIds: string[] = [];
   const canonicalUrls: string[] = [];
@@ -91,7 +92,7 @@ export async function pullDailyScrapeTaskForRunner(
     .eq("run_date", runDate)
     .maybeSingle();
 
-  if (readError) throw readError;
+  if (readError) throwSupabaseError("runnerTasks.pullDaily.select", readError);
 
   let task = existingTask;
 
@@ -109,14 +110,16 @@ export async function pullDailyScrapeTaskForRunner(
       .single();
 
     if (insertError) {
-      if (insertError.code !== "23505") throw insertError;
+      if (insertError.code !== "23505") {
+        throwSupabaseError("runnerTasks.pullDaily.insert", insertError);
+      }
       const retry = await admin
         .from("runner_tasks")
         .select("*")
         .eq("type", "scrape.daily")
         .eq("run_date", runDate)
         .single();
-      if (retry.error) throw retry.error;
+      if (retry.error) throwSupabaseError("runnerTasks.pullDaily.retrySelect", retry.error);
       task = retry.data;
     } else {
       task = inserted;
@@ -160,7 +163,7 @@ export async function pullDailyScrapeTaskForRunner(
     .select("*")
     .single();
 
-  if (updateError) throw updateError;
+  if (updateError) throwSupabaseError("runnerTasks.pullDaily.claim", updateError);
 
   return {
     task: {

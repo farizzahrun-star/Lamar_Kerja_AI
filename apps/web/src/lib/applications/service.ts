@@ -14,6 +14,7 @@ import { getUserDailyQuota } from "@/lib/jobs/queries";
 import { logEvent } from "@/lib/log";
 import type { ApplicationListItem, ApplicationsOverview } from "@/lib/phase2-types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -47,8 +48,8 @@ export async function queueApplicationsForUser(
       .in("id", uniqueRequested),
   ]);
 
-  if (existingAppsRes.error) throw existingAppsRes.error;
-  if (jobsRes.error) throw jobsRes.error;
+  if (existingAppsRes.error) throwSupabaseError("applications.queue.existing", existingAppsRes.error);
+  if (jobsRes.error) throwSupabaseError("applications.queue.jobs", jobsRes.error);
 
   const jobsById = new Map((jobsRes.data ?? []).map((job) => [job.id, job]));
   const missingJobIds = uniqueRequested.filter((id) => !jobsById.has(id));
@@ -111,7 +112,7 @@ export async function queueApplicationsForUser(
         message: "Salah satu lowongan sudah pernah diantrekan.",
       };
     }
-    throw insertError;
+    throwSupabaseError("applications.queue.insert", insertError);
   }
 
   const created = (insertedApps ?? []).map((row) => ({
@@ -177,7 +178,7 @@ export async function cancelUserApplication(
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (readError) throw readError;
+  if (readError) throwSupabaseError("applications.cancel.select", readError);
   if (!existing) {
     return { ok: false, status: 404, code: "NOT_FOUND", message: "Lamaran tidak ditemukan." };
   }
@@ -204,7 +205,7 @@ export async function cancelUserApplication(
     .select("id")
     .maybeSingle();
 
-  if (updateError) throw updateError;
+  if (updateError) throwSupabaseError("applications.cancel.update", updateError);
   if (!updated) {
     return {
       ok: false,
@@ -255,7 +256,7 @@ export async function loadUserApplications(
     getUserDailyQuota(supabase, userId),
   ]);
 
-  if (appsRes.error) throw appsRes.error;
+  if (appsRes.error) throwSupabaseError("applications.loadOverview", appsRes.error);
 
   const countsByStatus: Record<string, number> = {};
   const items: ApplicationListItem[] = (appsRes.data ?? []).map((row) => {
