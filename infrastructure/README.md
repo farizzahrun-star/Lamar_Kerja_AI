@@ -47,3 +47,10 @@ Setelah aktif, tambahkan `https://lamar.domainanda.com` (dan `https://lamar.doma
 openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_ENCRYPTION_KEY \
   -in /var/backups/lamarkerja/lamarkerja-<STAMP>.sql.gz.enc | gunzip > /tmp/restore-check.sql
 ```
+
+## Keepalive Supabase (Cegah Auto-Pause)
+Project Supabase free tier otomatis ter-pause setelah 7 hari tanpa aktivitas. Gunakan `infrastructure/scripts/keepalive-supabase.mjs` untuk mengirim query ringan `SELECT ... LIMIT 1` secara berkala:
+
+- **Manual lokal:** `pnpm supabase:keepalive` (otomatis membaca `.env` atau `apps/web/.env.local`).
+- **GitHub Actions (otomatis tiap 3 hari):** sudah tersedia di `.github/workflows/supabase-keepalive.yml`. Tambahkan Repository Secrets `SUPABASE_URL` dan `SUPABASE_SECRET_KEY` di **Settings → Secrets and variables → Actions** agar workflow aktif.
+- **Cron VM / Task Scheduler:** jalankan `node infrastructure/scripts/keepalive-supabase.mjs` setiap 3 hari sekali.

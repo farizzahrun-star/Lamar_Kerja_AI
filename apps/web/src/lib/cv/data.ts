@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { UploadedCvItem } from "@/lib/profile-types";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -15,7 +16,7 @@ export async function loadUserUploadedCvs(
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
 
-  if (error) throw error;
+  if (error) throwSupabaseError("cv.loadUserUploadedCvs", error);
 
   return (data ?? []).map((row) => ({
     id: row.id,

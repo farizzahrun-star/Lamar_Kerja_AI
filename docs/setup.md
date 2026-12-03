@@ -273,6 +273,7 @@ BACKUP_ENCRYPTION_KEY=
 | `pnpm worker:dev` | Jalankan worker (`cv.parse` & `cv.cleanup`) |
 | `pnpm worker:start` | Jalankan worker sekali tanpa watch (`WORKER_ONCE=true` untuk 1 iterasi) |
 | `pnpm db:seed` | Seed kandidat sintetis untuk pengembangan lokal |
+| `pnpm supabase:keepalive` | Ping ringan ke Supabase agar project free tier tidak ter-pause |
 | `pnpm test:e2e` | End-to-end test (belum tersedia) |
 
 Migration tidak lewat script npm: terapkan SQL di `migrations/` memakai Supabase

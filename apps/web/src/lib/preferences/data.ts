@@ -8,6 +8,7 @@ import {
 
 import { env } from "@/lib/env";
 import type { PreferencesBundle } from "@/lib/phase2-types";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -26,7 +27,7 @@ export async function ensureUserPreferences(
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (settingsReadError) throw settingsReadError;
+  if (settingsReadError) throwSupabaseError("preferences.user_settings.select", settingsReadError);
 
   let settings = existingSettings;
   if (!settings) {
@@ -44,7 +45,7 @@ export async function ensureUserPreferences(
       .select("apply_daily_limit, review_before_send, portal_auto_submit")
       .single();
 
-    if (insertError) throw insertError;
+    if (insertError) throwSupabaseError("preferences.user_settings.upsert", insertError);
     settings = created;
   }
 
@@ -53,7 +54,7 @@ export async function ensureUserPreferences(
     .select("platform")
     .eq("user_id", userId);
 
-  if (platformsReadError) throw platformsReadError;
+  if (platformsReadError) throwSupabaseError("preferences.user_platforms.select", platformsReadError);
 
   const existingSet = new Set((existingPlatforms ?? []).map((row) => row.platform));
   const missingPlatforms = ACTIVE_SCRAPE_PLATFORMS.filter((platform) => !existingSet.has(platform));
@@ -69,7 +70,9 @@ export async function ensureUserPreferences(
       { onConflict: "user_id,platform", ignoreDuplicates: true },
     );
 
-    if (upsertPlatformsError) throw upsertPlatformsError;
+    if (upsertPlatformsError) {
+      throwSupabaseError("preferences.user_platforms.upsert", upsertPlatformsError);
+    }
   }
 
   return settings;
@@ -95,7 +98,7 @@ export async function loadUserPreferences(
   ]);
 
   for (const res of [interestsRes, selectedRes, platformsRes]) {
-    if (res.error) throw res.error;
+    if (res.error) throwSupabaseError("preferences.loadBundle", res.error);
   }
 
   const platformMap = new Map(

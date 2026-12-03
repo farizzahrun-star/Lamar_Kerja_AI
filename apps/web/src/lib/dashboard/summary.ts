@@ -11,6 +11,7 @@ import type {
   JobsFeedMeta,
   PlatformStatusSummary,
 } from "@/lib/phase2-types";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -57,9 +58,9 @@ export async function loadDashboardSummary(
         .limit(45),
     ]);
 
-  if (profileRes.error) throw profileRes.error;
-  if (resumesRes.error) throw resumesRes.error;
-  if (runsRes.error) throw runsRes.error;
+  if (profileRes.error) throwSupabaseError("dashboard.profiles", profileRes.error);
+  if (resumesRes.error) throwSupabaseError("dashboard.resumes", resumesRes.error);
+  if (runsRes.error) throwSupabaseError("dashboard.collector_runs", runsRes.error);
 
   const firstName = profileRes.data?.full_name?.trim().split(/\s+/)[0] ?? "Anda";
 

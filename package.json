@@ -15,6 +15,7 @@
     "runner:dev": "corepack pnpm --filter @lamarkerja/runner dev",
     "runner:daily": "corepack pnpm --filter @lamarkerja/runner daily",
     "db:seed": "corepack pnpm --filter @lamarkerja/workers seed",
+    "supabase:keepalive": "node infrastructure/scripts/keepalive-supabase.mjs",
     "lint": "eslint .",
     "typecheck": "corepack pnpm -r typecheck",
     "test": "vitest run",

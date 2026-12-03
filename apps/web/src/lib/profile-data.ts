@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { ProfileBundle, ProfileRow, ResumeListItem } from "@/lib/profile-types";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export type {
@@ -26,7 +27,7 @@ export async function ensureProfile(supabase: Client, userId: string): Promise<P
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (error) throw error;
+  if (error) throwSupabaseError("profile.ensureProfile.select", error);
   if (data) return data;
 
   const { data: created, error: createError } = await supabase
@@ -35,7 +36,7 @@ export async function ensureProfile(supabase: Client, userId: string): Promise<P
     .select("*")
     .single();
 
-  if (createError) throw createError;
+  if (createError) throwSupabaseError("profile.ensureProfile.insert", createError);
   return created;
 }
 
@@ -66,7 +67,7 @@ export async function loadProfileBundle(
   ]);
 
   for (const result of [educations, experiences, skills, certifications, languages]) {
-    if (result.error) throw result.error;
+    if (result.error) throwSupabaseError("profile.loadBundle", result.error);
   }
 
   const experienceRows = (experiences.data ?? []).map((row) => {
@@ -97,6 +98,6 @@ export async function loadUserResumes(
     .eq("user_id", userId)
     .order("version", { ascending: false });
 
-  if (error) throw error;
+  if (error) throwSupabaseError("profile.loadUserResumes", error);
   return data ?? [];
 }

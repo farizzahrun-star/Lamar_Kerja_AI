@@ -10,6 +10,7 @@ import { env } from "@/lib/env";
 import { logEvent } from "@/lib/log";
 import type { ConsentRevokeResult, ConsentStatus } from "@/lib/profile-types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { throwSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -50,7 +51,7 @@ export async function getConsentStatus(
     .is("revoked_at", null)
     .maybeSingle();
 
-  if (error) throw error;
+  if (error) throwSupabaseError("consent.getStatus", error);
 
   const evaluation = evaluateConsentRecord(activeRow, requiredVersion);
 
@@ -119,7 +120,7 @@ export async function grantConsent(
     .is("revoked_at", null)
     .maybeSingle();
 
-  if (existingError) throw existingError;
+  if (existingError) throwSupabaseError("consent.grant.select", existingError);
 
   if (existing && existing.version === targetVersion) {
     return {
@@ -141,7 +142,7 @@ export async function grantConsent(
       .eq("id", existing.id)
       .eq("user_id", userId);
 
-    if (revokeOldError) throw revokeOldError;
+    if (revokeOldError) throwSupabaseError("consent.grant.revokeOld", revokeOldError);
   }
 
   const { data: inserted, error: insertError } = await supabase
@@ -156,7 +157,7 @@ export async function grantConsent(
     .select("id, kind, version, accepted_at, revoked_at")
     .single();
 
-  if (insertError) throw insertError;
+  if (insertError) throwSupabaseError("consent.grant.insert", insertError);
 
   await recordAuditLog({
     actorId: userId,
@@ -205,7 +206,7 @@ export async function revokeConsent(
     .eq("kind", kind)
     .is("revoked_at", null);
 
-  if (revokeError) throw revokeError;
+  if (revokeError) throwSupabaseError("consent.revoke.update", revokeError);
 
   let cancelledRuns = 0;
   let deletedSuggestions = 0;
@@ -225,7 +226,7 @@ export async function revokeConsent(
       .in("status", ["pending", "running"])
       .select("id");
 
-    if (runsError) throw runsError;
+    if (runsError) throwSupabaseError("consent.revoke.cancelRuns", runsError);
     cancelledRuns = runs?.length ?? 0;
 
     const { data: suggestions, error: suggestionsError } = await admin
@@ -234,7 +235,7 @@ export async function revokeConsent(
       .eq("user_id", userId)
       .select("id");
 
-    if (suggestionsError) throw suggestionsError;
+    if (suggestionsError) throwSupabaseError("consent.revoke.deleteSuggestions", suggestionsError);
     deletedSuggestions = suggestions?.length ?? 0;
 
     const { data: cvs, error: cvsError } = await admin
@@ -243,7 +244,7 @@ export async function revokeConsent(
       .eq("user_id", userId)
       .select("id");
 
-    if (cvsError) throw cvsError;
+    if (cvsError) throwSupabaseError("consent.revoke.scheduleFiles", cvsError);
     scheduledFiles = cvs?.length ?? 0;
   }
 
