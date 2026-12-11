@@ -1,7 +1,8 @@
 # Panduan Evaluasi Model
 
 Dokumen ini menjelaskan cara mengukur kualitas **draf lamaran** dan **ekstraksi
-CV** dari model AI. Evaluasi harus dilakukan **sebelum** training, **saat**
+CV** dari model AI, serta skenario evaluasi untuk panduan karier dan sumber
+careers yang direncanakan. Evaluasi harus dilakukan **sebelum** training, **saat**
 membandingkan model, dan **setiap kali** mengubah prompt, schema, atau template.
 
 ## Mengapa Evaluasi Dulu
@@ -16,7 +17,7 @@ muncul:
 
 Eval set yang kecil tetapi konsisten lebih berguna daripada penilaian subjektif.
 
-## Dua Task yang Dievaluasi
+## Dua Task Dasar yang Dievaluasi
 
 | Task | Input | Output | Metrik utama |
 |---|---|---|---|
@@ -55,6 +56,8 @@ Dataset CV parsing harus mencakup variasi:
 - CV dengan tanggal ambigu ("2021 - sekarang", hanya tahun).
 - CV tanpa GPA, tanpa skill level, tanpa email/telepon.
 - CV hasil scan tanpa layer teks (harus `skipped`, bukan dipaksakan).
+- CV panjang dengan sertifikasi/proyek di akhir dan teks tanpa heading yang
+  jelas, untuk menguji pemisahan input per bagian yang direncanakan.
 
 ### Format
 
@@ -207,6 +210,29 @@ Laporkan F1 per bagian, bukan hanya agregat:
 | `skills` | Nama skill, deduplikasi sinonim |
 
 Section dengan F1 terendah menjadi prioritas prompt/dataset berikutnya.
+
+### Evaluasi Peningkatan yang Direncanakan
+
+Pemisahan input CV harus diuji terpisah dari kualitas JSON: setiap panggilan
+LLM hanya boleh menerima teks bagian yang dituju, `source_snippet` harus
+berasal dari bagian itu, dan informasi di akhir CV panjang tidak boleh hilang
+karena pemotongan teks penuh. Teks tanpa batas bagian yang dapat dipercaya
+ditandai untuk review manual; jangan mengirim seluruh CV sebagai fallback.
+
+Panduan karier lintas bidang memerlukan eval set tersendiri. Untuk contoh
+lulusan Pertanian yang memilih Data Analyst/AI Engineer, periksa bahwa
+sertifikasi, proyek, pengalaman, atau keterampilan relevan disebut sebagai
+bukti hanya jika ada di profil yang telah di-review. Jika bukti tidak ada,
+output harus menyatakan gap dan langkah persiapan, tanpa menolak minat,
+menyembunyikan lowongan, atau mengubah skor rules-based. Tanpa consent khusus,
+LLM tidak boleh dipanggil untuk analisis ini.
+
+Penemuan careers resmi juga perlu fixture: halaman organisasi dengan careers
+langsung, tautan ATS resmi, domain mirip atau alamat privat yang tidak boleh
+diakses, serta lowongan yang sama dari careers dan platform. Periksa aktivasi
+otomatis hanya bagi sumber tervalidasi, antrean tinjau bagi kandidat meragukan,
+batas akses per domain, dan satu master lowongan setelah deduplikasi. Pemeriksaan
+ini adalah kriteria fitur masa depan, belum status hasil pengujian saat ini.
 
 ## Rubrik Penilaian Manusia
 

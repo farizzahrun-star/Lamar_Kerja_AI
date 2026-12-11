@@ -127,16 +127,42 @@ akurasi parsing CV ditingkatkan.
 
 **Peningkatan CV Parsing (v2)**
 
-- Section-wise chunking dengan prompt terpisah per bagian dan `num_ctx` efisien.
+- Pisahkan teks CV sebelum panggilan LLM: satu bagian per input, chunk lanjutan
+  hanya di dalam bagian itu, dan teks ambigu masuk review manual. Prompt
+  terpisah yang ada saat ini masih menerima teks CV penuh.
+- Perluas schema dan review parsing ke sertifikasi serta proyek agar bukti
+  perpindahan bidang dapat diambil dari CV setelah user menyetujuinya.
 - `confidence` dan `source_snippet` per saran agar user mudah memverifikasi.
 - Prompt/Modelfile tuning + evaluasi F1 ekstraksi field (lihat
   [evaluation.md](evaluation.md)).
 - Review UI yang menampilkan diff per field dan bulk accept/reject.
 - (Opsional) LoRA/QLoRA hanya jika baseline prompt terbukti tidak cukup.
 
-## Phase 7: Peningkatan Opsional
+## Phase 7: Sumber Careers Resmi dan Panduan Karier
 
-Target: kualitas dan cakupan, tanpa mengubah arsitektur inti.
+Target: menambah lowongan langsung dari PT/instansi dan membantu user memahami
+kesiapan terhadap bidang yang diminati. Peningkatan lain tetap opsional.
+
+**Sumber careers resmi**
+
+- Terima daftar PT/instansi target dari pengguna dan gabungkan dengan nama
+  organisasi pada lowongan yang sudah terkumpul.
+- Temukan URL careers/rekrutmen di web; validasi domain resmi, isi lowongan,
+  dan tautan ATS sebelum aktivasi otomatis. URL meragukan masuk antrean tinjau.
+- Crawl halaman publik dengan batas per domain, tanpa login atau melewati
+  pembatasan situs. Simpan URL asal dan tujuan apply, lalu gunakan deduplikasi,
+  snapshot H-1, dan monitoring sumber yang sama.
+
+**Panduan kesiapan karier**
+
+- Dengan consent AI terpisah, jelaskan bukti, gap, dan langkah persiapan per
+  minat dari profil terstruktur yang sudah di-review; jangan kirim CV mentah
+  penuh ke task ini.
+- Uji perpindahan bidang dengan sertifikasi, proyek/portofolio, pengalaman,
+  atau keterampilan relevan. Tanpa bukti, lowongan tetap tampil. Skor/ranking
+  lowongan tetap dihitung oleh rules engine Phase 3.
+
+**Peningkatan opsional lainnya**
 
 - Toggle `AI_ENABLED` per environment dan kill switch AI.
 - Eval set dan harness di `tests/eval` (lihat [evaluation.md](evaluation.md)).

@@ -8,6 +8,7 @@ roadmap, privasi) mengikuti alur di sini.
 ```text
 TAHAP 1 - Scraping Harian (otomatis, guest)
   Local Runner + Playwright, mode guest, maks 10 lowongan/platform/hari
+  -> kelak: temukan dan crawl halaman careers resmi PT/instansi
   -> simpan ke database sebagai snapshot harian
   -> hitung kecocokan dengan CV dan interest
 
@@ -39,6 +40,7 @@ Register/login
           (jika Ollama offline/gagal/PDF scan -> langsung ke form manual)
   -> render CV PDF dari template
   -> pilih interest role -> pilih platform yang diikuti
+  -> kelak: tambah PT/instansi target dan lihat bukti/gap untuk minat karier
   -> (opsional) hubungkan Gmail -> (opsional) login manual platform di Local Runner
 ```
 
@@ -130,6 +132,14 @@ manusia.
 
 Detail aturan dan status setiap platform ada di [sources.md](sources.md).
 
+**Rencana sumber tambahan:** pengguna dapat memasukkan PT/instansi target;
+sistem juga mengambil nama organisasi dari lowongan yang sudah terkumpul.
+Sistem mencari URL careers resminya di web, memvalidasi domain dan keberadaan
+lowongan, lalu Local Runner mengunjungi halaman publik atau ATS yang ditautkan
+oleh situs resmi. URL meragukan menunggu tinjauan. Hasilnya melalui normalisasi,
+deduplikasi, dan snapshot H-1 yang sama; sumber ini melengkapi platform di atas.
+Rincian dan batas akses ada di [sources.md](sources.md). Alur ini belum berjalan.
+
 ### Snapshot H-1
 
 - `snapshot_date` = tanggal lowongan dikumpulkan.
@@ -171,6 +181,17 @@ manusia yang utama.
 - User dapat membatalkan antrean selama status belum `sending`.
 - Batas antrean per user per hari: 10 (dapat diatur).
 
+### Rencana Panduan Karier Lintas Bidang
+
+Untuk tiap minat jabatan, LLM lokal akan menjelaskan bukti dari profil yang
+sudah disetujui user, gap yang perlu diisi, dan langkah persiapan. Misalnya,
+lulusan Pertanian yang berminat menjadi Data Analyst atau AI Engineer dapat
+menunjukkan sertifikasi, proyek/portofolio, pengalaman, atau keterampilan
+relevan. Perbedaan jurusan tidak otomatis menggugurkan kecocokan. Jika bukti
+belum ada, lowongan tetap terlihat dan panduan menjelaskan gap tanpa mengarang
+kompetensi. Fitur ini memerlukan consent AI khusus dan tidak mengubah skor
+atau urutan lowongan berbasis rules. Saat ini fitur tersebut belum tersedia.
+
 ---
 
 ## Tahap 3 - Antrean Persiapan
@@ -200,8 +221,10 @@ untuk setiap applications(status = queued), satu per satu:
 
 ### Aturan
 
-- LLM hanya dipakai di dua tempat: `cv.parse` saat onboarding (butuh consent)
-  dan `application.prepare` di tahap ini, selalu melalui Ollama lokal.
+- Saat ini LLM dipakai untuk `cv.parse` saat onboarding (butuh consent) dan
+  direncanakan untuk `application.prepare` di tahap ini, melalui Ollama lokal.
+  Analisis kesiapan karier per minat adalah rencana opsional lain dengan
+  persetujuan terpisah; hasilnya tidak menentukan skor atau urutan lowongan.
 - Jika Ollama mati/timeout 3x, teks dibuat dari template (`drafts.source =
   template`).
 - Pertanyaan sensitif (ekspektasi gaji, kesediaan relokasi, tahun pengalaman

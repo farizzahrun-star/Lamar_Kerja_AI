@@ -60,6 +60,22 @@ tersimpan versinya di `user_consents`:
   riwayat run di `cv_parse_runs`, dan menghapus seluruh catatan di
   `cv_parse_suggestions`.
 
+### Rencana Persetujuan Analisis Kecocokan Karier
+
+Analisis kesiapan untuk bidang yang diminati adalah tujuan pemrosesan AI yang
+berbeda dari ekstraksi CV. Sebelum fitur ini diaktifkan, sediakan opt-in
+tersendiri yang menjelaskan penggunaan profil terstruktur yang sudah di-review
+dan minat jabatan untuk menghasilkan bukti pendukung, gap, serta langkah
+persiapan. Persetujuan `cv_ai_processing` saat ini tidak otomatis mengizinkan
+analisis baru tersebut. Tolak atau cabut consent khusus ini tanpa mematikan
+pencarian lowongan dan skor rules-based; hentikan pemrosesan AI terkait dan
+hapus hasil analisisnya saat dicabut. Jenis consent dan penyimpanan hasil baru
+belum ada pada implementasi sekarang.
+
+Penemuan halaman careers hanya mengirim nama organisasi dalam pencarian web.
+Identitas pengguna, isi CV, profil, dan minat pribadi tidak boleh ikut dalam
+permintaan ke layanan pencarian atau situs careers.
+
 ## Di Mana Data Disimpan
 
 | Data | Lokasi | Retensi | Enkripsi / Keamanan |
@@ -189,8 +205,9 @@ Saat menjalankan portal apply (Tahap 4b di [workflow.md](workflow.md)):
   melakukan review/merge, atau setelah 30 hari jika belum disentuh.
 - **Data profil terstruktur:** Disimpan selama akun aktif untuk mempermudah
   pembuatan CV dan pencocokan lowongan berulang.
-- **Pencabutan persetujuan AI:** Menghapus seluruh riwayat parsing dan file CV
-  mentah terkait tanpa menghapus akun atau profil manual.
+- **Pencabutan persetujuan parsing CV:** Menghapus riwayat parsing dan file CV
+  mentah terkait tanpa menghapus akun atau profil manual. Rencana consent
+  analisis karier memiliki pencabutan terpisah seperti dijelaskan di atas.
 - **Penghapusan akun:** User dapat menghapus akun kapan saja. Proses ini
   menghapus akun user, profil, pendidikan, pengalaman, skill, file CV asli,
   CV PDF hasil render, draf lamaran, dan token OAuth, serta menandai riwayat

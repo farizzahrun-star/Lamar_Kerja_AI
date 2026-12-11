@@ -7,7 +7,7 @@ menjelaskan komponen teknis yang menjalankannya.
 
 | Aspek | Keputusan |
 |---|---|
-| Model produk | Proyek personal, tim internal (2 orang), target 10 user dalam 3 bulan |
+| Model produk | Membantu teman/komunitas kecil yang diundang; dikelola tim 2 orang, target awal 10 user dalam 3 bulan |
 | Hosting server | Satu Oracle Cloud Always Free VM (Ampere A1 ARM, **4 OCPU / 24 GB RAM**) |
 | Scraping & isi form portal | **Local Runner** di laptop/PC anggota tim (IP residensial) |
 | Browser automation | Playwright deterministik; agent browser hanya untuk authoring adapter |
@@ -15,7 +15,7 @@ menjelaskan komponen teknis yang menjalankannya.
 | Frontend + API | Next.js 15 App Router + TypeScript (standalone output) |
 | Database | Supabase Postgres terkelola (ADR-026); akses lewat API + RLS |
 | Queue | Tabel antrean di Postgres, di-polling worker; pg-boss menyusul saat butuh throughput tinggi |
-| AI | Ollama `qwen3:4b` CPU-only (Docker container internal); parsing CV opsional (butuh persetujuan/consent) & draf teks; fallback manual/template jika down |
+| AI | Ollama `qwen3:4b` CPU-only untuk parsing CV opsional; draf teks dan analisis kesiapan karier per minat direncanakan |
 | PDF | `@react-pdf/renderer` (tanpa Chromium di VM) |
 | Pengiriman | Email HR via Gmail API; portal via Local Runner |
 | Privasi | Data kandidat tidak dikirim ke provider AI pihak ketiga |
@@ -25,8 +25,8 @@ menjelaskan komponen teknis yang menjalankannya.
 
 1. **Template-first, rules-first, AI-last.** Seluruh fitur inti berjalan dengan
    `AI_ENABLED=false` atau ketika Ollama sedang offline/down. AI berfungsi
-   sebagai akselerator (ekstraksi saran profil dan variasi teks lamaran), bukan
-   fondasi wajib.
+   sebagai akselerator (saat ini ekstraksi saran profil; kelak variasi teks
+   lamaran dan panduan karier), bukan fondasi wajib.
 2. **LLM tidak pernah mengirim apa pun.** Pengiriman dilakukan adapter: Gmail
    API (email) dan Playwright di Local Runner (portal).
 3. **Data kandidat tidak keluar ke provider AI pihak ketiga.** Inferensi AI
@@ -260,6 +260,8 @@ Catatan desain:
 - `cv_parse_suggestions` menampung usulan field hasil parsing LLM. Data profil
   hanya terupdate jika user menyetujui (accept/merge) saran tersebut.
 - `user_consents` mencatat riwayat persetujuan eksplisit user untuk pemrosesan AI.
+- Analisis kesiapan karier memerlukan jenis persetujuan tersendiri; kontrak data
+  dan penyimpanan hasilnya belum ada di skema saat ini.
 - `jobs` adalah master lowongan; `job_snapshots` mencatat lowongan yang terlihat
   pada tanggal tertentu (dasar logic H-1).
 - Satu lowongan dapat punya beberapa `job_urls` dari platform berbeda; channel
@@ -270,6 +272,9 @@ Catatan desain:
   Runner yang memeriksa dan melaporkannya.
 - `matches` dihitung terhadap snapshot, bukan query realtime.
 - `drafts.source` mencatat asal teks (template atau LLM).
+- Daftar PT/instansi target dan URL careers yang ditemukan belum ada dalam
+  kontrak runner saat ini. Rancangan sumbernya mencatat organisasi, domain
+  resmi, URL careers/ATS, hasil validasi, dan status aktif/tinjau/nonaktif.
 
 ## Pipeline Onboarding & CV Parsing (Opsional)
 
@@ -304,6 +309,15 @@ User buka Onboarding / Edit Profil
            educations, experiences, dan skills.
 ```
 
+**Batas implementasi saat ini:** worker membuat prompt terpisah untuk
+`identity`, `experiences`, `educations`, dan `skills`, tetapi setiap prompt masih
+menerima teks CV penuh (maksimal 12.000 karakter). Prompt per bagian belum
+berarti teks input terisolasi. Peningkatan berikutnya memisahkan teks secara
+deterministik sebelum inferensi; setiap panggilan hanya menerima bagian yang
+relevan. Bagian panjang dipecah di dalam bagian itu, sedangkan teks yang tidak
+dapat dipetakan dengan yakin ditandai untuk review manual. Sertifikasi dan
+proyek menjadi bagian tambahan setelah kontrak parsing dan review diperluas.
+
 ### Mekanisme Circuit Breaker & Fallback CV Parsing
 
 | Kondisi | Respon Sistem |
@@ -335,6 +349,14 @@ matching.compute untuk semua user aktif
 
 Jika Runner tidak berjalan, `job_sources` bertipe `manual` (URL/teks/CSV) tetap
 dapat dipakai sebagai cadangan.
+
+**Rencana careers resmi:** nama organisasi dari lowongan terkumpul dan daftar
+target pengguna dipakai untuk menemukan URL careers di web. Hanya domain resmi
+atau ATS yang tertaut dan tervalidasi menjadi sumber aktif otomatis; kandidat
+meragukan menunggu tinjau. Runner mengambil lowongan publik dengan batas per
+domain, lalu memakai pipeline ingest dan deduplikasi yang sama. URL careers
+disimpan sebagai asal, URL apply sebagai tujuan lamaran. Alur ini belum ada
+pada `runner.plan` dan adapter saat ini.
 
 ### Logic H-1
 
@@ -453,6 +475,15 @@ Jika Runner tidak mengambil tugas dalam 24 jam, `runner.watchdog` menandai
 `breakdown_json` menyimpan alasan setiap komponen agar UI dapat menjelaskannya.
 Skor adalah ranking awal, bukan keputusan otomatis.
 
+**Rencana analisis kesiapan per minat:** sesudah saran CV di-review, LLM lokal
+dapat membaca fakta profil terstruktur yang relevan dan bidang yang dipilih,
+bukan CV mentah penuh. Output berupa bukti pendukung, gap terhadap bidang, dan
+langkah persiapan. Sertifikasi, proyek/portofolio, pengalaman, atau keterampilan
+yang didukung profil dapat menjadi bukti lintas bidang; jurusan asal sendiri
+tidak menjadi penghalang. Hasil ini tidak mengubah skor, ranking, atau hak user
+untuk melihat dan memilih lowongan. Jika consent khusus tidak ada atau Ollama
+gagal, penjelasan AI tidak ditampilkan dan matching rules tetap berjalan.
+
 ## Keamanan
 
 - Session dikelola Supabase Auth; cookie di-set lewat `@supabase/ssr`
@@ -464,6 +495,8 @@ Skor adalah ranking awal, bukan keputusan otomatis.
 - Endpoint runner dibatasi rate limit dan hanya menerima payload tervalidasi zod.
 - Data hasil scraping diperlakukan sebagai **untrusted input**: HTML
   dibersihkan, teks lowongan tidak boleh mengubah instruksi LLM.
+- Penemuan URL careers yang direncanakan harus menolak alamat jaringan privat,
+  localhost, dan redirect ke alamat yang dilarang sebelum crawler mengaksesnya.
 - Server tidak menyimpan password atau cookie platform; sesi login hanya ada di
   profil browser lokal Runner.
 - Profil browser Runner berada di disk perangkat user; disarankan enkripsi disk.

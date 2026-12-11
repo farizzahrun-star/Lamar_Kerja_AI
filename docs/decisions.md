@@ -660,3 +660,62 @@ variable.
   tidak mengubah ADR-004, hanya menunda pemakaiannya.
 - Storage file (CV mentah dan PDF hasil render) tetap di disk VM, bukan Supabase
   Storage.
+
+---
+
+## ADR-027: Teks CV terisolasi per bagian dan panduan karier berbasis bukti
+
+**Status:** Direncanakan (belum diimplementasikan)
+
+**Konteks:** Prompt `cv.parse` sudah dipisah menurut target field, tetapi
+worker saat ini masih mengirim teks CV penuh ke setiap prompt. Ini dapat
+memotong bagian yang berada di akhir CV dan mencampur konteks antarbagian.
+Pengguna juga perlu bantuan memahami kesiapan berpindah bidang tanpa membuat
+jurusan asal menjadi penghalang otomatis.
+
+**Keputusan rencana:**
+
+- Pisahkan teks CV sebelum inferensi. Setiap panggilan LLM hanya menerima satu
+  bagian; bagian panjang dipecah di dalam bagian itu. Teks yang tidak dapat
+  dipetakan dengan yakin ditandai untuk review manual, tanpa fallback yang
+  mengirim CV penuh. Perluas parsing dan review ke sertifikasi serta proyek.
+- Setelah fakta profil di-review user, LLM lokal dapat menjelaskan bukti, gap,
+  dan langkah persiapan untuk setiap minat karier dengan consent khusus yang
+  terpisah dari `cv_ai_processing`.
+- Sertifikasi, proyek/portofolio, pengalaman, atau keterampilan yang didukung
+  profil dapat menjadi bukti lintas bidang. Ketiadaan bukti tidak menyembunyikan
+  lowongan. ADR-007 tetap berlaku: LLM tidak menentukan skor atau ranking.
+- Jika consent tidak ada atau Ollama gagal, analisis AI dilewati; matching
+  rules-based tetap tersedia.
+
+**Konsekuensi:** Panduan dapat membantu perpindahan bidang tanpa mengarang
+kompetensi. Pemisahan teks, kontrak hasil analisis, consent, dan evaluasinya
+harus dibuat sebelum fitur diaktifkan; ADR-021 tetap menggambarkan pemanggilan
+LLM yang sudah ada saat ini.
+
+---
+
+## ADR-028: Penemuan otomatis sumber careers resmi
+
+**Status:** Direncanakan (belum diimplementasikan)
+
+**Konteks:** Lowongan dari platform umum dapat terlewat atau terlambat muncul.
+PT dan instansi sering memasang lowongan di halaman careers atau ATS yang
+ditautkan dari situs resmi.
+
+**Keputusan rencana:**
+
+- Gunakan nama organisasi dari lowongan terkumpul dan daftar target yang dapat
+  dimasukkan pengguna untuk mencari halaman careers/rekrutmen di web.
+- Aktifkan URL secara otomatis hanya setelah domain resmi dan isi halaman
+  lowongan tervalidasi; kandidat meragukan masuk antrean tinjau. Simpan status
+  sumber dan izinkan admin menonaktifkannya.
+- Crawl halaman publik dengan batas per domain, tanpa login atau melewati
+  CAPTCHA/pembatasan situs. Gunakan feed/API publik atau adapter deterministik
+  sesuai sumber. Simpan URL asal careers dan tujuan apply, lalu gunakan pipeline
+  deduplikasi dan snapshot yang sama.
+- Sumber ini melengkapi platform guest scraping dan ATS publik pada ADR-019.
+
+**Konsekuensi:** Cakupan lowongan bertambah tanpa membuat duplikat lintas
+sumber. Kontrak sumber, penemuan URL, validasi, monitoring, dan adapter perlu
+diimplementasikan sebelum sumber careers dianggap aktif.

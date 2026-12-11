@@ -446,12 +446,18 @@ Buka Task Scheduler, buat task baru:
 4. Penanganan CAPTCHA/verifikasi dan pertanyaan tak dikenal (`needs_user`).
 5. Peningkatan CV Parsing v2 (section-wise chunking, confidence score, source snippet).
 
-### Phase 7: Peningkatan Opsional
+### Phase 7: Sumber Careers Resmi dan Panduan Karier
 
-1. Toggle `AI_ENABLED` per environment dan kill switch AI.
-2. Eval set, validasi JSON, retry, dan fallback otomatis ke template.
-3. Adapter tambahan (Glassdoor best-effort, ATS publik HTTP).
-4. Semantic matching (`pgvector`) dan fine-tune embedding bila syarat terpenuhi.
+Rencana Phase 7 menambah penemuan URL careers PT/instansi, crawler sumber
+resmi, dan penjelasan kesiapan per minat dengan consent terpisah. Fitur ini
+belum tersedia; rincian ada di [roadmap.md](roadmap.md) dan
+[sources.md](sources.md).
+
+1. Daftar target PT/instansi, validasi URL careers, dan crawling sumber resmi.
+2. Persetujuan khusus dan penjelasan bukti/gap per minat karier.
+3. Toggle `AI_ENABLED`, eval set, dan fallback otomatis ke template.
+4. Adapter tambahan (Glassdoor best-effort, ATS publik HTTP) serta semantic
+   matching (`pgvector`) bila syarat terpenuhi.
 
 ## Kontrak AI
 
