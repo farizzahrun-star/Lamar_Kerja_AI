@@ -242,7 +242,11 @@ mengunduh CV PDF tanpa bergantung pada AI.
 - [ ] Mode "hanya link"
 
 ### M6.2 — CV Parsing v2
-- [ ] Section-wise chunking + `num_ctx` efisien
+- [ ] Pisahkan teks CV sebelum inferensi; tiap prompt hanya menerima teks
+      bagiannya, chunk panjang tetap dalam bagian yang sama
+- [ ] Teks tanpa batas bagian yang jelas masuk review manual; tidak fallback
+      mengirim CV penuh
+- [ ] Tambah parsing dan review sertifikasi serta proyek
 - [ ] `confidence` + `source_snippet` di UI review
 - [ ] Prompt/Modelfile tuning + eval F1
 - [ ] Review diff per field + bulk accept/reject
@@ -250,7 +254,20 @@ mengunduh CV PDF tanpa bergantung pada AI.
 
 ---
 
-## Phase 7 — Peningkatan Opsional
+## Phase 7 — Sumber Careers Resmi dan Panduan Karier
+
+- [ ] Daftar PT/instansi target dari user + organisasi pada lowongan terkumpul
+- [ ] Temukan URL careers di web; validasi domain resmi, halaman lowongan, dan
+      ATS tertaut; kandidat meragukan masuk antrean tinjau
+- [ ] Crawler halaman publik dengan batas per domain dan stop saat diblokir
+- [ ] Ingest URL careers dan apply melalui dedupe, snapshot, dan monitoring
+- [ ] Consent terpisah untuk analisis kesiapan karier berbasis profil yang
+      sudah di-review
+- [ ] Penjelasan bukti, gap, dan langkah persiapan per minat tanpa mengubah
+      skor/ranking rules-based atau menyembunyikan lowongan tanpa bukti
+- [ ] Eval lintas bidang, isolasi bagian CV, validasi URL, dan duplikat sumber
+
+### Peningkatan opsional lainnya
 
 - [ ] Toggle `AI_ENABLED` per environment + kill switch
 - [ ] Eval set & harness `tests/eval` (draf + CV)

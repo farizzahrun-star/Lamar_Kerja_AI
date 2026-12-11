@@ -2,8 +2,8 @@
 
 Dokumen ini menjelaskan cara menyesuaikan dan (jika benar-benar perlu) melatih
 model AI proyek ini, khususnya `qwen3:4b` untuk **ekstraksi CV** dan **draf
-lamaran**. Isinya mencakup batas privasi, metrik evaluasi, urutan optimasi, dan
-runbook 7 hari.
+lamaran**, serta rencana panduan kesiapan karier. Isinya mencakup batas privasi,
+metrik evaluasi, urutan optimasi, dan runbook 7 hari.
 
 Baca bersama:
 
@@ -43,7 +43,7 @@ Aturan penting:
 - **Output ekstraksi bukan kebenaran.** Semua saran wajib lewat review user
   (ADR-024); model tidak pernah menulis langsung ke `profiles`.
 
-## Dua Task AI
+## Dua Task Dasar AI
 
 | Aspek | `cv.parse` (ekstraksi) | `application.prepare` (draf) |
 |---|---|---|
@@ -57,6 +57,11 @@ Aturan penting:
 Keduanya berbagi model yang sama (`qwen3:4b`), tetapi **dataset, prompt, dan
 ambang evaluasinya dipisah**. Jangan mencampur task dalam satu dataset tanpa
 penanda task di system prompt.
+
+Task ketiga yang direncanakan adalah penjelasan kesiapan per minat karier.
+Task itu memakai profil terstruktur yang sudah disetujui user, bukan CV mentah
+penuh, dan membutuhkan persetujuan AI tersendiri. Skor/ranking lowongan tetap
+berasal dari rules engine; lihat ADR-027 di [decisions.md](decisions.md).
 
 ## Runtime qwen3:4b di CPU
 
@@ -106,7 +111,7 @@ bukan pengganti validasi server.
 
 ## Task 1: Ekstraksi CV (`cv.parse`)
 
-### Pipeline
+### Pipeline Target (Peningkatan yang Belum Diimplementasikan)
 
 ```text
 upload (PDF/DOCX <= 10 MB)
@@ -120,6 +125,15 @@ upload (PDF/DOCX <= 10 MB)
   -> simpan ke cv_parse_suggestions (status pending, confidence, source_snippet)
   -> review user -> accept -> merge ke profiles/educations/experiences/skills
 ```
+
+**Keadaan sekarang:** worker memang menjalankan prompt terpisah untuk empat
+bagian, tetapi `buildSectionPrompt` masih menerima teks CV penuh dan
+memotongnya pada 12.000 karakter. Langkah "potong per bagian" pada diagram
+adalah target, bukan perilaku saat ini. Target berikutnya memisahkan teks
+sebelum panggilan Ollama, memberi setiap panggilan hanya bagian yang relevan,
+memecah bagian panjang tanpa mencampur bagian lain, dan menandai teks ambigu
+untuk review manual. Tidak ada fallback yang mengirim CV penuh ke LLM.
+Sertifikasi dan proyek ditambahkan setelah schema dan review mendukungnya.
 
 Alasan section-wise, bukan satu prompt besar:
 
@@ -239,6 +253,21 @@ Bagian ini tetap seperti desain lama, dengan tambahan catatan:
 - Output JSON: `subject`, `body`, `cover_letter`, `reach_out_message`,
   `form_answers`, `matching_points`, `missing_requirements`, `facts_to_verify`.
 - Fallback template instan jika gagal/timeout.
+
+## Task 3 (Rencana): Penjelasan Kesiapan Karier
+
+Inputnya adalah minat jabatan dan fakta profil yang sudah di-review user,
+termasuk sertifikasi, proyek/portofolio, pengalaman, serta keterampilan yang
+punya dasar di profil. Outputnya memisahkan **bukti yang tersedia**, **gap
+terhadap bidang tujuan**, dan **langkah persiapan**. Contoh: lulusan Pertanian
+yang memilih Data Analyst dan AI Engineer dinilai dari bukti yang relevan untuk
+masing-masing peran, bukan langsung ditolak karena jurusan asal. Jika bukti
+belum ada, sistem menyatakan gap dan tetap menampilkan lowongan.
+
+Model tidak mengarang sertifikat, proyek, atau pengalaman dan tidak mengubah
+skor/ranking rules-based. Jalankan hanya setelah consent khusus diberikan;
+jika consent tidak ada atau Ollama gagal, lewati penjelasan AI tanpa menghambat
+pencarian lowongan. Dataset dan evaluasinya terpisah dari ekstraksi CV dan draf.
 
 ## Dataset
 

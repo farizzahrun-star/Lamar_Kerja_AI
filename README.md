@@ -1,12 +1,13 @@
 # Lamar Kerja AI
 
-Aplikasi web otomasi proses melamar pekerjaan secara aman, transparan, dan
-terkendali: mengumpulkan lowongan publik (scraping guest di Local Runner),
+Aplikasi web untuk membantu teman dan komunitas kecil yang diundang menemukan
+pekerjaan serta menyiapkan lamaran secara aman dan terkendali: mengumpulkan
+lowongan publik (scraping guest di Local Runner),
 mencocokkan profil kandidat, menyiapkan draft CV, cover letter, dan jawaban form,
 serta mengirimkan lamaran via email (Gmail API) atau portal apply (Playwright di
 Local Runner).
 
-Sistem dirancang untuk tim internal 2 orang (target ~10 pengguna dalam 3 bulan),
+Sistem dikelola tim internal 2 orang (target awal ~10 pengguna dalam 3 bulan),
 tanpa biaya infrastruktur ($0), berjalan di Oracle Always Free VM (4 OCPU / 24 GB RAM)
 + laptop tim, dan **data CV kandidat tidak pernah dikirim ke penyedia AI komersial**.
 
@@ -16,8 +17,8 @@ tanpa biaya infrastruktur ($0), berjalan di Oracle Always Free VM (4 OCPU / 24 G
    persetujuan pengguna. Default `PORTAL_AUTO_SUBMIT=false`. Hasil parsing CV
    hanya berupa saran yang wajib di-review.
 2. **Template-first, rules-first, AI-last.** Sistem berjalan 100% tanpa LLM.
-   AI internal (Ollama CPU-only `qwen3:4b`) dipakai sebagai akselerator opsional
-   untuk parsing CV (memerlukan persetujuan eksplisit) dan variasi teks lamaran.
+   AI internal (Ollama CPU-only `qwen3:4b`) saat ini dipakai untuk parsing CV
+   (memerlukan persetujuan eksplisit); variasi teks lamaran direncanakan.
 3. **Data kandidat tidak keluar ke pihak ketiga.** Tidak ada API key AI
    komersial. Kredensial akun platform (LinkedIn, Glints, dll.) **tidak pernah
    disimpan di server**.
@@ -26,6 +27,13 @@ tanpa biaya infrastruktur ($0), berjalan di Oracle Always Free VM (4 OCPU / 24 G
    berhenti jika ada login wall/CAPTCHA.
 5. **Audit log lengkap.** Setiap aksi scraping, draft, persetujuan, dan
    pengiriman dicatat secara transparan.
+
+**Arah pengembangan:** sistem akan menemukan halaman careers resmi PT/instansi
+sebagai sumber lowongan tambahan, membaca teks CV yang benar-benar dipisah per
+bagian, dan memberi penjelasan kesiapan untuk bidang yang diminati. Analisis
+karier oleh LLM bersifat opsional dengan persetujuan tersendiri; skor lowongan
+tetap dihitung dengan aturan yang dapat dijelaskan. Fitur-fitur ini belum
+diimplementasikan.
 
 ## Alur Kerja 4 Tahap
 
@@ -88,7 +96,7 @@ infrastructure/  Docker Compose, Caddy, dan script deploy
 - [Panduan setup & Local Runner](docs/setup.md) — Menjalankan web, worker, runner, dan deploy
 - [Roadmap pengembangan](docs/roadmap.md) — Rencana bertahap Phase 0 sampai Phase 7
 - [Kebijakan privasi data](docs/privacy.md) — Aturan perlindungan data kandidat
-- [Log keputusan arsitektur (ADR)](docs/decisions.md) — ADR-001 hingga ADR-026
+- [Log keputusan arsitektur (ADR)](docs/decisions.md) — ADR-001 hingga ADR-028
 - [Panduan onboarding tim](docs/team-onboarding.md) — Checklist hari pertama dan aturan akses
 - [Panduan evaluasi model](docs/evaluation.md) — Pengukuran kualitas matching dan draft
 - [Panduan training model AI](docs/ai-training.md) — Eksperimen model lokal (Phase 7)
@@ -102,4 +110,6 @@ infrastructure/  Docker Compose, Caddy, dan script deploy
 5. **Phase 4: Tahap 3 (Antrean Persiapan)** — Template draft, `portal_answers`, dan alur review/approval.
 6. **Phase 5: Tahap 4a (Email HR)** — Pengiriman email via Gmail API setelah approval.
 7. **Phase 6: Tahap 4b (Portal & Easy Apply)** — Local Runner mengisi form portal dan berhenti sebelum Submit.
-8. **Phase 7: Peningkatan Opsional** — Ollama lokal untuk draft enrichment, eval set, dan sumber tambahan.
+8. **Phase 7: Careers Resmi & Panduan Karier** — Penemuan URL careers PT/instansi,
+   crawling sumber resmi, analisis bukti dan gap per minat (consent terpisah),
+   serta peningkatan opsional lain.

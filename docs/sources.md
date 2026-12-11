@@ -3,8 +3,9 @@
 ## Posisi Proyek
 
 Prioritas proyek adalah **cakupan lowongan** dari LinkedIn, Glints, Jobstreet,
-Glassdoor, dan situs lain, dengan biaya **$0**. Karena itu sumber utama adalah
+Glassdoor, dan situs lain, dengan biaya **$0**. Sumber saat ini memakai
 **scraping guest** menggunakan Playwright yang dijalankan oleh Local Runner.
+Halaman careers resmi PT/instansi direncanakan sebagai sumber pelengkap.
 
 Keputusan ini menggantikan posisi sebelumnya ("scraping tidak termasuk MVP").
 Alasan perubahan dicatat di [decisions.md](decisions.md) (ADR-019).
@@ -50,12 +51,41 @@ ditinjau ulang.
 
 | Platform | Prioritas | Mode | Ekspektasi | Status |
 |---|---|---|---|---|
-| Glints | 1 | Guest | Stabil; detail lowongan umumnya terbuka | Rencana Phase 2 |
-| Jobstreet | 2 | Guest | Umumnya terbuka dari IP residensial | Rencana Phase 2 |
-| LinkedIn | 3 | Guest (halaman pencarian publik) | Terbatas; sering authwall setelah beberapa halaman | Rencana Phase 2 |
+| Glints | 1 | Guest | Detail lowongan publik | Adapter tersedia; uji live pending |
+| Jobstreet | 2 | Guest | Halaman pencarian publik | Adapter tersedia; uji live pending |
+| LinkedIn | 3 | Guest (halaman pencarian publik) | Dapat menemui authwall | Adapter tersedia; uji live pending |
 | Glassdoor | 4 | Guest | Best effort; hampir selalu meminta login | Rencana Phase 7 |
+| Careers resmi PT/instansi | Tambahan | Halaman publik/ATS tertaut | URL ditemukan dan divalidasi per organisasi | Rencana; belum tersedia |
 | ATS publik (Greenhouse, Lever, Ashby, Workable) | 5 | HTTP JSON | Stabil, tanpa browser | Rencana Phase 7 |
-| URL manual / teks / CSV | - | Manual | Selalu tersedia sebagai cadangan | Rencana Phase 2 |
+| URL manual / teks / CSV | - | Manual | Tersedia sebagai cadangan | Diimplementasikan |
+
+## Rencana Penemuan dan Crawling Careers Resmi
+
+- **Target organisasi:** gabungkan nama PT/instansi dari lowongan yang sudah
+  dikumpulkan dengan daftar target yang dapat dimasukkan pengguna. Daftar target
+  membantu menemukan lowongan baru tanpa menunggu organisasi muncul di platform.
+- **Penemuan URL:** cari halaman careers/rekrutmen di web, lalu telusuri tautan
+  dari situs resmi organisasi, termasuk ke ATS publik yang ditautkan. Jangan
+  menganggap hasil pencarian atau domain yang mirip nama organisasi sebagai
+  sumber resmi tanpa validasi.
+- **Validasi:** cocokkan identitas organisasi dan domain situs resmi, pastikan
+  halaman memuat lowongan atau mengarah ke ATS resmi. URL yang lolos menjadi
+  sumber aktif secara otomatis; kandidat yang tidak jelas masuk antrean tinjau.
+  Simpan asal dan status sumber agar admin dapat menonaktifkannya. Sebelum
+  akses, tolak URL localhost/jaringan privat dan periksa ulang setiap redirect.
+- **Crawling:** akses hanya halaman publik tanpa login, patuhi pembatasan situs,
+  termasuk `robots.txt`, batasi kunjungan per domain, dan hentikan sumber saat
+  muncul CAPTCHA, 403, atau 429. Gunakan feed/API publik bila tersedia; selain
+  itu gunakan adapter deterministik di Local Runner. Tidak ada jelajah bebas
+  ke seluruh domain.
+- **Ingest:** simpan URL careers resmi sebagai asal lowongan dan URL apply
+  yang benar (termasuk ATS tertaut). Kanonisasi URL, deduplikasi lintas sumber,
+  lalu masukkan hasil ke `jobs`, `job_urls`, `job_snapshots`, dan monitoring
+  seperti sumber lainnya. Satu lowongan dari careers dan platform tetap satu
+  lowongan dengan beberapa URL sumber.
+
+Seluruh alur di bagian ini adalah **rencana**, bukan kemampuan runner saat ini.
+Saat ini daftar platform aktif hanya Glints, Jobstreet, dan LinkedIn.
 
 ## Struktur Adapter
 

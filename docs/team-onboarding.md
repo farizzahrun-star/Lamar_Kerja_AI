@@ -45,7 +45,10 @@ Akses masuk lewat Cloudflare Tunnel. Tidak ada port terbuka.
 
 Prinsip yang harus selalu diingat:
 
-1. **Template-first, rules-first, AI-last.** Fitur inti jalan tanpa LLM; LLM hanya mengekstrak saran CV (butuh consent) dan menghasilkan teks, tidak pernah mengirim lamaran.
+1. **Template-first, rules-first, AI-last.** Fitur inti jalan tanpa LLM; saat
+   ini LLM mengekstrak saran CV (butuh consent), sedangkan draf teks dan panduan
+   karier adalah rencana. LLM tidak pernah mengirim lamaran atau menentukan
+   skor/ranking lowongan.
 2. **Data kandidat tidak keluar ke provider AI pihak ketiga.** Tidak ada API LLM komersial; pemrosesan CV di Ollama lokal wajib didahului consent terversi (`user_consents`).
 3. **Lowongan adalah snapshot H-1**, dikumpulkan lewat scraping guest oleh Local Runner (maks 10/platform/hari).
 4. **Tidak menyimpan password/cookie platform di server.** Login portal dilakukan manual di profil browser lokal.
