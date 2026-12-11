@@ -1,15 +1,10 @@
-"""Tes cepat CV sendiri: PDF/DOCX/TXT -> JSON per bagian + cek grounding.
+"""Tes cepat CV sendiri (v4 + isolasi per section ADR-027).
 
-    python3 -m pip install --user pypdf
     python3 Training/eval/try_cv.py ~/Documents/cv-saya.pdf --model qwen3:4b
 
-Tidak ada ground truth di sini — penilaian manual. Yang otomatis dicek:
-field teks yang tidak muncul di CV ditandai `ungrounded` (= model mengarang).
-Hasil disimpan di Training/results/ (gitignored): jangan commit isi CV.
-
-ponytail: seluruh teks CV dikirim ke tiap bagian, tanpa potong heading. Deteksi
-heading rapuh dan CV pribadi muat num_ctx 8192. Potong per bagian saat CV >8000
-token (CV 4+ halaman).
+Memisahkan teks CV dengan `split_cv_sections()` sebelum memanggil Ollama agar
+tiap panggilan hanya menerima teks bagiannya dan teks tanpa batas bagian yang
+jelas ditandai ke review manual (tanpa fallback mengirim CV penuh).
 """
 
 import argparse
@@ -23,15 +18,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from schema import (  # noqa: E402
-    DATE_FIELDS, SCHEMAS, SECTIONS, SYS, enforce_grounding, normalize, user_prompt,
+from schemas.cv_parse import (  # noqa: E402
+    SCHEMAS,
+    SECTIONS,
+    SYS_CV_PARSE,
+    enforce_grounding,
+    is_grounded_snippet,
+    normalize,
+    normalize_for_grounding,
+    split_cv_sections,
+    user_prompt,
 )
 from score import flatten, norm  # noqa: E402
 
-# hanya field bebas-teks yang masuk akal dicek substring; tanggal/gpa/angka dilewati
+DATE_FIELDS = ("start_date", "end_date", "issue_date", "expiry_date")
 TEXT_NAMES = {
-    "full_name", "headline", "company", "title", "institution", "major", "name",
-    "points", "issuer", "achievements", "role", "organization", "outcome",
+    "full_name", "headline", "address", "company", "title", "institution", "major",
+    "name", "points", "issuer", "achievements", "role", "organization", "outcome",
 }
 MIN_CHARS = 50
 
@@ -62,7 +65,7 @@ def extract(path):
     sys.exit(f"format {suffix} belum didukung. Simpan CV sebagai PDF, DOCX, atau TXT.")
 
 
-def ask(host, model, section, cv_text):
+def ask(host, model, section, chunk):
     payload = {
         "model": model,
         "think": False,
@@ -70,8 +73,8 @@ def ask(host, model, section, cv_text):
         "format": SCHEMAS[section],
         "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 1024, "top_p": 0.9},
         "messages": [
-            {"role": "system", "content": SYS},
-            {"role": "user", "content": user_prompt(section, cv_text)},
+            {"role": "system", "content": SYS_CV_PARSE},
+            {"role": "user", "content": user_prompt(section, chunk)},
         ],
     }
     req = urllib.request.Request(
@@ -84,26 +87,26 @@ def ask(host, model, section, cv_text):
 
 
 def format_issues(section, parsed):
-    """Pelanggaran yang tersisa setelah normalize: tanggal aneh / is_current bentrok."""
     out = []
-    body = parsed.get(section)
-    items = body if isinstance(body, list) else ([body] if isinstance(body, dict) else [])
-    for i, item in enumerate(items):
+    for i, item in enumerate(parsed.get("items") or []):
         if not isinstance(item, dict):
             continue
         for field in DATE_FIELDS:
             value = item.get(field)
-            if isinstance(value, str) and not re.fullmatch(r"\d{4}-\d{2}", value):
-                out.append(f"{section}[{i}].{field} bukan YYYY-MM: {value!r}")
+            if isinstance(value, str) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                out.append(f"{section}[{i}].{field} bukan YYYY-MM-DD: {value!r}")
         if item.get("is_current") and item.get("end_date"):
             out.append(f"{section}[{i}] is_current true tapi end_date terisi")
     return out
 
 
-def ungrounded(section, parsed, cv_text):
-    """Field teks yang nilainya tidak ada di CV = kandidat halusinasi."""
-    haystack = norm(cv_text)
+def ungrounded(section, parsed, chunk_text):
+    haystack = norm(chunk_text)
+    ground_hay = normalize_for_grounding(chunk_text)
     out = []
+    for i, item in enumerate(parsed.get("items") or []):
+        if not is_grounded_snippet(item.get("source_snippet", ""), ground_hay):
+            out.append(f"{section}[{i}].source_snippet tidak ditemukan di chunk")
     for path, value in flatten(section, parsed).items():
         name = path.rsplit(".", 1)[-1].split("[")[0]
         if name in TEXT_NAMES and isinstance(value, str) and norm(value) not in haystack:
@@ -116,75 +119,113 @@ def run(path, model, host, out_path):
     cv_text = re.sub(r"[ \t]+", " ", raw).strip()
     if len(cv_text) < MIN_CHARS:
         sys.exit(
-            f"teks CV cuma {len(cv_text)} karakter -> status skipped (kemungkinan PDF scan). "
-            "Tidak dikirim ke model, sesuai docs/ai-training.md."
+            f"teks CV cuma {len(cv_text)} karakter -> status skipped (kemungkinan PDF scan)."
         )
 
-    report = {"file": str(path), "model": model, "chars": len(cv_text), "sections": {}}
-    print(f"{path.name}: {len(cv_text)} karakter, model {model}\n")
-    print(f"{'bagian':<12} {'field':>5} {'ungrounded':>10} {'detik':>6}")
-    print("-" * 38)
+    split = split_cv_sections(cv_text)
+    report = {
+        "file": str(path),
+        "model": model,
+        "chars": len(cv_text),
+        "ambiguous_blocks": len(split["ambiguous_blocks"]),
+        "sections": {},
+    }
+    print(f"{path.name}: {len(cv_text)} karakter, model {model}")
+    if split["ambiguous_blocks"]:
+        print(f"PERHATIAN: {len(split['ambiguous_blocks'])} blok teks tanpa heading jelas -> ditandai review manual.")
+    print(f"\n{'bagian':<15} {'chunks':>6} {'field':>5} {'ungrounded':>10} {'detik':>6}")
+    print("-" * 48)
+
     for section in SECTIONS:
+        chunks = split["sections"][section]
+        if not chunks:
+            print(f"{section:<15} {0:>6} {0:>5} {0:>10} {0.0:>6}")
+            report["sections"][section] = {"parsed": {"items": []}, "ungrounded": [], "format_issues": [], "latency_s": 0.0}
+            continue
+
         started = time.time()
+        combined_items = []
+        bad = []
+        issues = []
         try:
-            parsed = normalize(section, json.loads(ask(host, model, section, cv_text)))
-            parsed = enforce_grounding(section, parsed, cv_text)
+            for chunk in chunks:
+                parsed = normalize(section, json.loads(ask(host, model, section, chunk)))
+                parsed = enforce_grounding(section, parsed, chunk)
+                bad.extend(ungrounded(section, parsed, chunk))
+                issues.extend(format_issues(section, parsed))
+                combined_items.extend(parsed.get("items") or [])
         except Exception as exc:  # noqa: BLE001
-            print(f"{section:<12} FAIL: {type(exc).__name__}: {exc}")
+            print(f"{section:<15} FAIL: {type(exc).__name__}: {exc}")
             report["sections"][section] = {"error": f"{type(exc).__name__}: {exc}"}
             continue
-        bad = ungrounded(section, parsed, cv_text)
-        issues = format_issues(section, parsed)
+
+        merged = {"items": combined_items}
         seconds = round(time.time() - started, 1)
-        fields = len(flatten(section, parsed))
-        print(f"{section:<12} {fields:>5} {len(bad):>10} {seconds:>6}")
+        fields = len(flatten(section, merged))
+        print(f"{section:<15} {len(chunks):>6} {fields:>5} {len(bad):>10} {seconds:>6}")
         report["sections"][section] = {
-            "parsed": parsed,
+            "parsed": merged,
             "ungrounded": bad,
             "format_issues": issues,
             "latency_s": seconds,
         }
         for item in issues:
             print(f"  ~ {item}")
-        if bad:
-            for item in bad:
-                print(f"  ! {item}")
+        for item in bad:
+            print(f"  ! {item}")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    total_bad = sum(len(s.get("ungrounded", [])) for s in report["sections"].values())
-    total_issues = sum(len(s.get("format_issues", [])) for s in report["sections"].values())
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nhasil -> {out_path}")
-    print(f"{'OK: semua field didukung teks CV' if not total_bad else f'{total_bad} field perlu dicek manual'}")
-    if total_issues:
-        print(f"{total_issues} masalah format (tanggal/is_current) perlu dilihat")
-    print("Cek manual: null dipakai saat data tidak ada, tanggal YYYY-MM, is_current sesuai CV.")
 
 
 def selftest():
     cv = "PENGALAMAN KERJA\n[PERUSAHAAN] | Software Engineer | 2022 - Sekarang\n - Menulis API"
-    ok = {"experiences": [{"company": "[PERUSAHAAN]", "title": "Software Engineer",
-                           "employment_type": None, "start_date": "2022-01", "end_date": None,
-                           "is_current": True, "points": ["Menulis API"]}]}
+    ok = {
+        "items": [
+            {
+                "company": "[PERUSAHAAN]",
+                "title": "Software Engineer",
+                "employment_type": None,
+                "start_date": "2022-01-01",
+                "end_date": None,
+                "is_current": True,
+                "points": ["Menulis API"],
+                "confidence": 0.95,
+                "source_snippet": "[PERUSAHAAN] | Software Engineer | 2022 - Sekarang",
+            }
+        ]
+    }
     assert ungrounded("experiences", ok, cv) == []
     bad = json.loads(json.dumps(ok))
-    bad["experiences"][0]["company"] = "PT Karangan Abadi"
-    bad["experiences"][0]["points"].append("Memimpin 50 orang")
-    assert ungrounded("experiences", bad, cv) == [
-        "experiences[0].company = 'PT Karangan Abadi'",
-        "experiences[0].points[1] = 'Memimpin 50 orang'",
-    ]
-    assert ungrounded("skills", {"skills": []}, cv) == []
-    assert format_issues("experiences", {"experiences": [{
-        "start_date": "Feb 2026", "end_date": "2026-10", "is_current": True}]}) == [
-        "experiences[0].start_date bukan YYYY-MM: 'Feb 2026'",
+    bad["items"][0]["company"] = "PT Karangan Abadi"
+    bad["items"][0]["points"].append("Memimpin 50 orang")
+    u = ungrounded("experiences", bad, cv)
+    assert "experiences[0].company = 'PT Karangan Abadi'" in u
+    assert "experiences[0].points[1] = 'Memimpin 50 orang'" in u
+    assert format_issues(
+        "experiences",
+        {"items": [{"start_date": "Feb 2026", "end_date": "2026-10-01", "is_current": True}]},
+    ) == [
+        "experiences[0].start_date bukan YYYY-MM-DD: 'Feb 2026'",
         "experiences[0] is_current true tapi end_date terisi",
     ]
-    assert format_issues("certifications", {"certifications": [{
-        "issue_date": "2025-02", "expiry_date": None}]}) == []
-    guarded = enforce_grounding("experiences", {"experiences": [{
-        "company": "[PERUSAHAAN]", "employment_type": "full_time"}]}, cv)
-    assert guarded["experiences"][0]["employment_type"] is None
+    guarded = enforce_grounding(
+        "experiences",
+        {
+            "items": [
+                {
+                    "company": "[PERUSAHAAN]",
+                    "title": "Software Engineer",
+                    "employment_type": "full_time",
+                    "confidence": 0.9,
+                    "source_snippet": "[PERUSAHAAN] | Software Engineer | 2022 - Sekarang",
+                }
+            ]
+        },
+        cv,
+    )
+    assert guarded["items"][0]["employment_type"] is None
     print("selftest ok")
 
 

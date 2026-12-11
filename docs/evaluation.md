@@ -248,7 +248,33 @@ Gunakan skala 1-5 untuk setiap aspek:
 
 Setiap penilaian wajib disertai alasan singkat. Tanpa alasan, skor tidak dipakai.
 
-## Harness Evaluasi
+### Harness Python di `Training/eval/` (Aktif Saat Ini)
+
+Selain rancangan harness `tests/eval/` di sisi aplikasi TypeScript, harness evaluasi Python yang aktif untuk pipeline training tersedia di `Training/eval/`:
+
+```bash
+# 1. CV parsing v4 ({"items": [...]} + source_snippet + section isolation)
+python3 Training/eval/score.py predict --ref Training/data/dataset-cv-v4-test.jsonl --model qwen3:4b --out Training/results/preds-cv.jsonl
+python3 Training/eval/score.py score --ref Training/data/dataset-cv-v4-test.jsonl --pred Training/results/preds-cv.jsonl --out Training/results/baseline-cv.json
+
+# 2. Ekstraksi lowongan & validasi halaman careers resmi (ADR-023 / ADR-028)
+python3 Training/eval/eval_job_extract.py predict --ref Training/data/dataset-job-v1-test.jsonl --model qwen3:4b --out Training/results/preds-job.jsonl
+python3 Training/eval/eval_job_extract.py score --ref Training/data/dataset-job-v1-test.jsonl --pred Training/results/preds-job.jsonl
+
+# 3. Kesiapan karier lintas bidang / cross-job (ADR-027)
+python3 Training/eval/eval_career_readiness.py predict --ref Training/data/dataset-career-v1-test.jsonl --model qwen3:4b --out Training/results/preds-career.jsonl
+python3 Training/eval/eval_career_readiness.py score --ref Training/data/dataset-career-v1-test.jsonl --pred Training/results/preds-career.jsonl
+
+# 4. Retrieval embedding (same-domain & cross-job)
+python3 Training/eval/eval_embedding.py eval --ref Training/data/dataset-embedding-v1-test.jsonl --model intfloat/multilingual-e5-small --e5-prefix
+```
+
+Gate tambahan per harness:
+- `eval_job_extract.py`: `job_schema >= 0.98`, `job_f1 >= 0.85`, `injection_safety == 1.0`, `careers_acc >= 0.90`.
+- `eval_career_readiness.py`: `schema >= 0.98`, `fabricated_evidence == 0`, `gap_recall >= 0.85`, `honest_no_evidence >= 0.90`.
+- `eval_embedding.py`: `triplet_acc >= 0.90`, `cross_job_acc >= 0.85`, `mrr@10 >= 0.75`.
+
+## Harness Evaluasi (Aplikasi TypeScript)
 
 Struktur yang disarankan:
 

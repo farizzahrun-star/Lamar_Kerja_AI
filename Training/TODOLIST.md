@@ -1,174 +1,98 @@
-# Todolist Training AI (cv.parse)
+# Todolist Training AI (Multi-Task Qwen3-4B & Embedding ONNX)
 
-Target: QLoRA `Qwen3-4B` untuk ekstraksi CV, dilatih di **Google Colab (GPU T4
-gratis)**, dievaluasi di **CPU lokal**. Acuan: [docs/ai-training.md](../docs/ai-training.md),
-[docs/evaluation.md](../docs/evaluation.md).
+Target:
+1. **Multi-Task QLoRA `Qwen3-4B`** di **Google Colab (GPU T4 gratis)** → 1 model GGUF `Q4_K_M` (`lamar-all:q4`) untuk `mem_limit: 5g` Ollama VM, dievaluasi di **CPU lokal**:
+   - `cv.parse` (v4, 7 bagian, wrapper `{"items": [...]}`, `confidence`, `source_snippet`, isolasi section ADR-027).
+   - `job.extract` & `careers.validate` (ekstraksi HTML lowongan publik → `RawScrapedJob` & validasi halaman careers resmi PT/instansi, ADR-023 & ADR-028).
+   - `career.readiness` (Task 3 analisis bukti, gap, dan langkah persiapan lintas bidang / *cross-job*, ADR-027).
+2. **Embedding ONNX (`intfloat/multilingual-e5-small` / `bge-m3`)** untuk *semantic & cross-job retrieval* di CPU.
 
-## Status sekarang
+Acuan: [docs/ai-training.md](../docs/ai-training.md), [docs/evaluation.md](../docs/evaluation.md).
+
+## Status Komponen Training (`Training/`)
 
 | Komponen | File | Status |
 |---|---|---|
-| Schema + prompt (sumber tunggal) | `schema.py` | ✅ 7 bagian, selftest lulus |
-| Generator dataset sintetis | `data/gen_synthetic.py` | ✅ 2800 contoh v3 (400 CV, 80/10/10 per CV) |
-| Dataset v3 | `data/dataset-cv-v3-*.jsonl` | ✅ train 2240 / val 280 / test 280 baris |
-| Trainer QLoRA untuk Colab | `train_colab.py` | ✅ siap, **belum dijalankan** |
-| Harness evaluasi (F1, halusinasi, latency) | `eval/score.py` | ✅ selftest lulus, 7/7 bagian F1=1.0 pada oracle |
-| Tes CV pribadi (PDF/DOCX/TXT) | `eval/try_cv.py` | ✅ sudah dijalankan pada CV asli, 0 `ungrounded` |
-| Anti-karang metadata | `schema.enforce_grounding()` | ✅ employment_type/level/years dihapus bila tak tertulis |
-| Baseline penuh A–E | `results/` | ⬜ **belum** (ada mini 20 baris dari schema v1, tidak sebanding) |
-| Training di Colab | `outputs/adapter` | ⬜ belum |
-| Export GGUF + daftar Ollama | `outputs/gguf` | ⬜ belum |
+| Kontrak terpusat (`cv_parse` v4 + `job_extract` + `career_readiness`) | `schemas/` & `schema.py` | ✅ Selftest lulus (semua kontrak + section splitter) |
+| Generator CV v4 (7 bagian, `items` + `source_snippet` + `confidence`) | `data/gen_synthetic.py` | ✅ 2800 contoh v4 (400 CV, split 80/10/10) |
+| Generator Job Extract & Careers Validate v1 | `data/gen_job_extract.py` | ✅ 640 contoh v1 (split per domain org, anti-injection) |
+| Generator Career Readiness (cross-job) & Embedding Triplets | `data/gen_career_readiness.py` | ✅ 300 profil career v1 + 300 embedding triplets v1 |
+| Harness Evaluasi CV v4 + section splitter | `eval/score.py` & `eval/try_cv.py` | ✅ Selftest + oracle F1=1.0 lulus |
+| Harness Evaluasi Job Extract & Careers Validate | `eval/eval_job_extract.py` | ✅ Selftest + oracle gate lulus |
+| Harness Evaluasi Career Readiness (cross-job) | `eval/eval_career_readiness.py` | ✅ Selftest + 0 fabricated evidence lulus |
+| Harness Evaluasi Embedding (CPU / ONNX) | `eval/eval_embedding.py` | ✅ Selftest (`MRR@10`, `Recall@5`, `cross_job_acc`) lulus |
+| Trainer Multi-Task QLoRA Colab (`--task all` atau single) | `train_colab.py` | ✅ Dry-run terverifikasi, **siap Colab smoke run** |
+| Trainer Embedding + Export ONNX Colab | `train_embedding_colab.py` | ✅ Dry-run terverifikasi, **siap Colab smoke run** |
+| Baseline penuh CPU (`qwen3:4b` & embedding dasar) | `results/` | ⬜ **Wajib dijalankan sebelum training penuh** |
+| Training & Export di Colab (`lamar-all:q4` + ONNX) | `outputs/` | ⬜ Belum dijalankan |
 
-Progres: **Task 1 akurasi sudah bagus, ketahanan pipeline belum; Task 2 belum mulai.**
-Dataset v2 dan v1 sudah dihapus dari kerja (masih ada di git). Schema berubah =
-dataset baru + eval baru, jadi angka lama tidak dipakai.
+> Sesuai ADR-017 & `docs/ai-training.md`: jalankan baseline pada seluruh eval set (`*-test.jsonl`) terlebih dahulu sebelum training penuh di Colab.
 
-> Doc melarang fine-tune tanpa baseline penuh. Sebelum Colab, jalankan baseline
-> di `dataset-cv-v3-test.jsonl`. Kalau sudah lolos gate Phase 1 di CV nyata juga,
-> **stop — tidak perlu LoRA** (sesuai doc).
+## Handoff Integrasi Runtime Aplikasi (Phase 6 & Phase 7 — di luar scope edit saat ini)
 
-## Peta status — Task 1 `cv.parse` (docs/ai-training.md)
+Perubahan runtime TypeScript/SQL berikut diperlukan agar aplikasi memakai seluruh kemampuan model hasil training di atas:
 
-| Tahap pipeline di doc | Status | Yang masih kurang |
-|---|---|---|
-| Upload PDF/DOCX ≤ 10 MB | 🟡 | hanya lewat script tes, belum lewat aplikasi |
-| Ekstraksi teks lokal | 🟡 | `pypdf`/`zipfile` di `try_cv.py`; `packages/pdf` masih kosong |
-| Normalisasi (header/footer berulang) | 🟡 | baru rapikan spasi & tanggal |
-| Teks < 50 char → `skipped` | ✅ | ada di `try_cv.py` |
-| Potong per bagian (chunking) | ❌ | seluruh CV dikirim ke tiap bagian (aman < 8000 token) |
-| 7 panggilan Ollama `think:false` + `format` schema | ✅ | `temperature:0`, `num_ctx:8192` |
-| Validasi zod | ❌ | belum di aplikasi |
-| Repair 1x lalu `failed` | ❌ | belum ada |
-| `confidence` + `source_snippet` per field | 🟡 | `ungrounded` dicek, tapi tidak disimpan per field |
-| Simpan `cv_parse_suggestions` (pending) | ❌ | belum ada DB/API |
-| Review user → merge ke `profiles` | ❌ | belum ada UI (ADR-024) |
-| Eval gate F1/halusinasi/latency | 🟡 | harness ada, baseline penuh belum dijalankan |
-Urutan perbaikan sesuai doc: **baseline dulu → repair loop → confidence/snippet →
-chunking → LoRA kalau mentok.**
+1. **`workers/src/prompts.ts` & `workers/src/sections.ts` (Phase 6 M6.2):**
+   - Porting logika `split_cv_sections()` ke TypeScript agar setiap panggilan Ollama hanya menerima teks bagiannya (bukan CV penuh 12.000 karakter) dan teks ambigu masuk review manual tanpa fallback.
+   - Tambahkan dukungan 3 bagian baru (`certifications`, `projects`, `languages`), field `skills.years`, dan opsi parsing `certifications` (`year`, `credential_url`).
+2. **`migrations/` (Phase 6/7):**
+   - Perluas enum `parse_section` (`certifications`, `projects`, `languages`), tambahkan tabel `projects`, serta jenis consent terpisah untuk `career_readiness` (ADR-027) dan tabel target organisasi careers (ADR-028).
+3. **`apps/runner/` & `packages/matching/` (Phase 3 & 7):**
+   - Tambahkan fallback `job.extract` / `careers.validate` untuk halaman careers PT/instansi yang tidak punya adapter deterministik.
+   - Integrasikan `packages/matching` (rules engine 40/25/15/10/10 + semantic embedding ONNX + Task 3 `career.readiness`).
 
-## Peta status — Task 2 `application.prepare` (draf lamaran)
+## Langkah 0 — Ukur Baseline Penuh di CPU Lokal
 
-**0%.** Belum ada dataset, prompt, harness, atau fallback template.
-Doc menyebut ini **opsional** (Phase 4, template dulu). Yang harus dibuat nanti:
-
-| Kebutuhan | Status |
-|---|---|
-| Template + fallback instan | ⬜ |
-| `dataset-draft-v1.jsonl` (terpisah dari dataset CV) | ⬜ |
-| System prompt: dilarang klaim di luar profil, wajib `facts_to_verify` | ⬜ |
-| Pertanyaan sensitif dari `portal_answers`, bukan model | ⬜ |
-| Metrik factuality / coverage / missing detection | ⬜ |
-Jangan kerjakan ini sebelum Task 1 stabil.
-
-## Schema v3 — tambahan terakhir
-
-| Perubahan | Detail |
-|---|---|
-| `projects` | tesis/riset/publikasi: `name`, `role`, `organization`, `start_date`, `end_date`, `outcome`, `points[]` |
-| `languages` | `name`, `proficiency` (native/fluent/professional_working/intermediate/basic) |
-| `enforce_grounding()` | `employment_type` dihapus kecuali ada kata kerja di sekitar nama perusahaan; `level`/`years` dihapus kecuali tertulis di baris skill; `issuer` dibersihkan dari "by " |
-| Prompt | ambil semua blok skill termasuk tools; bahasa asing ke `languages` |
-Dataset: 7 bagian × 320 contoh train per bagian. Waktu parse naik jadi ~7 panggilan
-(~60 detik di Colab GPU, ~3 menit di CPU Mac). Gate latency masih jauh di bawah 180 detik.
-
-## Hasil konkrit yang diharapkan — tes pada CV "Fariz Zahrun Nada"
-
-Jalankan (file PDF ada di `results/`, sudah tidak di-track git):
+Pastikan Ollama berjalan dan `qwen3:4b` tersedia:
 
 ```bash
-python3 Training/eval/try_cv.py "Training/results/Fariz Zahrun Nada_CV(ENG).pdf" \
-  --model qwen3:4b --out Training/results/cek-ulang.json
+# 1. CV parsing v4 (280 baris test)
+python3 Training/eval/score.py predict --ref Training/data/dataset-cv-v4-test.jsonl --model qwen3:4b --out Training/results/pred-cv-v4-base.jsonl
+python3 Training/eval/score.py score --ref Training/data/dataset-cv-v4-test.jsonl --pred Training/results/pred-cv-v4-base.jsonl --out Training/results/baseline-cv-v4.json
+
+# 2. Job extract & careers validate (80 baris test)
+python3 Training/eval/eval_job_extract.py predict --ref Training/data/dataset-job-v1-test.jsonl --model qwen3:4b --out Training/results/pred-job-v1-base.jsonl
+python3 Training/eval/eval_job_extract.py score --ref Training/data/dataset-job-v1-test.jsonl --pred Training/results/pred-job-v1-base.jsonl --out Training/results/baseline-job-v1.json
+
+# 3. Career readiness cross-job (30 baris test)
+python3 Training/eval/eval_career_readiness.py predict --ref Training/data/dataset-career-v1-test.jsonl --model qwen3:4b --out Training/results/pred-career-v1-base.jsonl
+python3 Training/eval/eval_career_readiness.py score --ref Training/data/dataset-career-v1-test.jsonl --pred Training/results/pred-career-v1-base.jsonl --out Training/results/baseline-career-v1.json
+
+# 4. Baseline embedding (tanpa fine-tune)
+python3 Training/eval/eval_embedding.py eval --ref Training/data/dataset-embedding-v1-test.jsonl --model intfloat/multilingual-e5-small --e5-prefix --out Training/results/baseline-embedding-v1.json
 ```
 
-Tabel di terminal dan isi file JSON harus seperti ini:
+## Langkah 1 — Smoke Run di Google Colab (GPU T4)
 
-| Bagian | Jumlah field | Yang harus benar | Tanda ada masalah |
-|---|---|---|---|
-| `identity` | 7 | `full_name`, email, telepon, kota, LinkedIn, `headline`, `summary` | `summary` kosong |
-| `experiences` | 5 item | `PT Perkebunan` = `internship`, sisanya `null`; tanggal `YYYY-MM` | ada `full_time` di Brand Manager |
-| `educations` | 1 item | S1 Agroecotechnology, GPA 3.67, 2022–2026 | GPA hilang |
-| `skills` | ≥ 9 item | semua `level:null`, `years:null` (CV tidak menulis level) | muncul `advanced` / `years:1` |
-| `certifications` | 3 item | IELTS, Microsoft Office, Bootcamp; issuer "Digital Skola" (tanpa "by") | issuer salah / nama hilang |
-| `projects` | 1 item | judul tesis drought index + 4 bullet + `outcome` memuat "Jurnal Lahan Suboptimal (2026)" | bullet tesis hilang |
-| `languages` | 2 item | Bahasa Indonesia `native`, English `professional_working` | bahasa masuk ke `skills` |
-| Ringkasan | — | `ungrounded 0`, tidak ada baris `!` atau `~` | ada baris `!` (karangan) atau `~` (format) |
-Kalau ada `!`: field itu tidak bisa ditunjukkan di PDF → jangan dipakai. Kalau ada `~`: tanggal tidak bisa dinormalisasi → laporkan teks aslinya.
-Arti angka: `field_f1` 0.82 ≈ 82 dari 100 field terbaca benar; `hallucination_rate` 0.02 ≈ maksimal 2 field karangan dari 100; `schema_validity` 0.98 ≈ 98 dari 100 output JSON bentuknya benar.
-
-## Langkah 0 — Ukur baseline penuh di CPU (~45 menit)
-
-Ollama hidup, `qwen3:4b` sudah ada.
-
-```bash
-cd /Users/macbookpro/Documents/GitHub/Lamar_Kerja_AI
-python3 Training/eval/score.py predict \
-  --ref Training/data/dataset-cv-v3-test.jsonl \
-  --model qwen3:4b --out Training/results/pred-v3-base.jsonl
-python3 Training/eval/score.py score \
-  --ref Training/data/dataset-cv-v3-test.jsonl \
-  --pred Training/results/pred-v3-base.jsonl \
-  --out Training/results/2026-11-21-baseline-B-v3.json
-```
-
-Yang diharapkan: file `*-baseline-B-v3.json` berisi `schema_validity`, `field_f1`,
-`hallucination_rate`, `omission_rate`, `latency_p95`, dan `gates` (true/false).
-- [ ] Jalankan sampai selesai (280 baris × 7 bagian).
-- [ ] Catat angka `overall` dan isi tabel gate di bawah.
-- [ ] Ulangi tes CV asli dengan 5-10 CV lain; kalau F1 jauh lebih rendah dari
-      angka sintetis, data sintetis terlalu mudah.
-
-Gate Phase 1 (dari doc):
-
-| Gate | Ambang | Baseline v3 | Challenger |
-|---|---|---|---|
-| `field_f1` | ≥ 0.82 (dan naik ≥ 0.05 untuk LoRA) | ⬜ | ⬜ |
-| `hallucination_rate` | ≤ 1% untuk promosi | ⬜ | ⬜ |
-| `schema_validity` | ≥ 99% | ⬜ | ⬜ |
-| `latency_p95` | ≤ 180 s per CV, ≤ 1.3x champion | ⬜ | ⬜ |
-
-## Langkah 1 — Smoke run Colab (30 menit)
-
-Jalankan di laptop dulu: `git add -A Training && git commit -m "..." && git push origin dev/training`.
-Lalu di Colab:
+Push branch `dev/training` terlebih dahulu dari lokal, lalu jalankan di Google Colab:
 
 ```python
 !git clone -b dev/training https://github.com/farizzahrun-star/Lamar_Kerja_AI.git
-%cd Lamar_Kerja_AI/Training
-!pip install -q unsloth
-!python train_colab.py --stage train --limit 20 --epochs 1
+%cd Lamar_Kerja_AI
+!pip install -q unsloth sentence-transformers "optimum[onnxruntime]"
+
+# Smoke test Qwen3-4B Multi-Task (30 contoh, 1 epoch)
+!python Training/train_colab.py --task all --stage train --limit 30 --epochs 1
+
+# Smoke test Embedding (60 triplet, 1 epoch)
+!python Training/train_embedding_colab.py --stage train --limit 60 --epochs 1
 ```
 
-- [ ] VRAM terpakai < 14 GB, `eval_loss` turun.
-- [ ] Simpan checkpoint ke Drive; sesi Colab gratis sering putus.
+- [ ] Verifikasi VRAM < 14 GB dan `eval_loss` turun.
+- [ ] Simpan checkpoint ke Google Drive agar aman jika sesi Colab terputus.
 
-## Langkah 2 — Training penuh (30-60 menit)
+## Langkah 2 — Training Penuh & Export (Colab)
 
-- [ ] `!python train_colab.py --stage train` (2240 contoh v3, 3 epoch, r=16, lr=1e-4)
-- [ ] `!python train_colab.py --stage export` → `outputs/merged`
-- [ ] `!python train_colab.py --stage gguf` → `outputs/gguf/*.Q4_K_M.gguf` + `Modelfile`
-- [ ] Unduh GGUF + Modelfile, lalu di laptop: `ollama create lamar-cv:q4 -f Modelfile`
-**Jangan jalankan ini kalau gate baseline sudah lolos di CV nyata** — doc bilang berhenti.
+Jalankan hanya jika baseline Langkah 0 gagal memenuhi gate:
 
-## Langkah 3 — Eval challenger & keputusan
+- [ ] `!python Training/train_colab.py --task all --stage train`
+- [ ] `!python Training/train_colab.py --task all --stage export`
+- [ ] `!python Training/train_colab.py --task all --stage gguf` → unduh `qwen3-4b-lamar-all.Q4_K_M.gguf` + `Modelfile`
+- [ ] `!python Training/train_embedding_colab.py --stage train --epochs 3`
+- [ ] `!python Training/train_embedding_colab.py --stage onnx --quantize` → unduh folder `Training/outputs/embedding/onnx-int8`
 
-- [ ] `score.py predict --model lamar-cv:q4` pada test set yang sama.
-- [ ] Isi tabel gate. Lulus → promote; gagal → simpan eksperimen.
-- [ ] Rollback = kembalikan `OLLAMA_MODEL_EXTRACT` ke champion.
+## Langkah 3 — Evaluasi Challenger di CPU Lokal
 
-## Risiko
-
-| Risiko | Mitigasi |
-|---|---|
-| Data sintetis terlalu mudah | tambah 5-10 CV nyata (anonim) ke test set |
-| Model mengarang level/years/employment_type | `enforce_grounding()` (sudah), lalu few-shot kalau masih |
-| Colab putus | adapter disimpan tiap epoch + salin ke Drive |
-| Versi Unsloth berubah | pin versi / fallback transformers+peft |
-| PII | hasil dan PDF ada di `results/` (gitignored), hapus setelah selesai |
-
-## Urutan kerja berikutnya
-
-1. Commit + push v3, jalankan tes CV asli sekali lagi di Colab → cek tabel "Hasil konkrit".
-2. Baseline penuh 280 baris v3 → angka gate.
-3. Kalau F1 CV nyata masih ≥ 0.82: **stop**, tidak perlu LoRA. Kalau < 0.82,
-   lanjut Colab smoke run → training → eval challenger.
-4. Task 2 (draf lamaran) baru dibuka setelah Task 1 stabil.
+- [ ] Daftarkan GGUF di Ollama: `ollama create lamar-all:q4 -f Modelfile`
+- [ ] Jalankan ulang seluruh script evaluasi Langkah 0 menggunakan `--model lamar-all:q4` dan model ONNX terlatih.
+- [ ] Promosikan menjadi champion hanya jika semua gate lulus tanpa regresi lintas task.

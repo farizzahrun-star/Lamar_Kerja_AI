@@ -254,20 +254,38 @@ Bagian ini tetap seperti desain lama, dengan tambahan catatan:
   `form_answers`, `matching_points`, `missing_requirements`, `facts_to_verify`.
 - Fallback template instan jika gagal/timeout.
 
-## Task 3 (Rencana): Penjelasan Kesiapan Karier
+## Task 3 (Rencana): Penjelasan Kesiapan Karier (`career.readiness`)
 
-Inputnya adalah minat jabatan dan fakta profil yang sudah di-review user,
-termasuk sertifikasi, proyek/portofolio, pengalaman, serta keterampilan yang
-punya dasar di profil. Outputnya memisahkan **bukti yang tersedia**, **gap
-terhadap bidang tujuan**, dan **langkah persiapan**. Contoh: lulusan Pertanian
-yang memilih Data Analyst dan AI Engineer dinilai dari bukti yang relevan untuk
-masing-masing peran, bukan langsung ditolak karena jurusan asal. Jika bukti
-belum ada, sistem menyatakan gap dan tetap menampilkan lowongan.
+Inputnya adalah minat jabatan dan fakta profil terstruktur yang sudah di-review user
+(`Training/schemas/career_readiness.py`), termasuk sertifikasi, proyek/portofolio,
+pengalaman, serta keterampilan yang punya dasar di profil. Outputnya berupa JSON
+terstruktur: `target_role`, `evidence` (`source_type`, `source_ref`, `claim`, `relevance`),
+`gaps` (`requirement`, `severity`, `reason`), `prep_steps` (`action`, `priority`), dan
+`cross_job_notes`. Contoh: lulusan Pertanian yang memilih Data Analyst dan AI Engineer
+dinilai dari bukti yang relevan untuk masing-masing peran, bukan langsung ditolak karena
+jurusan asal. Jika bukti belum ada, `evidence` dikembalikan kosong `[]`, `gaps`
+menyatakan kekurangan secara jujur, dan lowongan tetap ditampilkan.
 
-Model tidak mengarang sertifikat, proyek, atau pengalaman dan tidak mengubah
-skor/ranking rules-based. Jalankan hanya setelah consent khusus diberikan;
-jika consent tidak ada atau Ollama gagal, lewati penjelasan AI tanpa menghambat
-pencarian lowongan. Dataset dan evaluasinya terpisah dari ekstraksi CV dan draf.
+Model tidak mengarang sertifikat, proyek, atau pengalaman (diverifikasi oleh
+`verify_evidence_grounding`) dan tidak mengubah skor/ranking rules-based. Jalankan hanya
+setelah consent khusus diberikan; jika consent tidak ada atau Ollama gagal, lewati
+penjelasan AI tanpa menghambat pencarian lowongan. Dataset (`dataset-career-v1-*.jsonl`)
+dan evaluasinya (`Training/eval/eval_career_readiness.py`) terpisah dari ekstraksi CV.
+
+## Task 4 (Rencana): Ekstraksi Lowongan & Validasi Careers (`job.extract` / `careers.validate`)
+
+Sesuai ADR-023 dan ADR-028, navigasi halaman lowongan tetap memakai Playwright
+deterministik di `apps/runner`. LLM lokal hanya boleh dipakai untuk mengekstrak HTML
+halaman lowongan publik menjadi JSON `RawScrapedJob` (`job.extract`) dan memverifikasi
+apakah halaman careers perusahaan/instansi memuat lowongan resmi beserta tautan ATS
+(`careers.validate`), bila selector deterministik tidak mencukupi.
+
+Kontrak dan prompt ada di `Training/schemas/job_extract.py`:
+- HTML dibersihkan dengan `clean_html_for_llm()` sebelum masuk prompt.
+- Teks HTML diperlakukan sebagai *untrusted input* (wajib mengabaikan prompt injection
+  di dalam deskripsi lowongan).
+- Dataset (`dataset-job-v1-*.jsonl`) dibuat oleh `Training/data/gen_job_extract.py`
+  dan dievaluasi dengan `Training/eval/eval_job_extract.py`.
 
 ## Dataset
 
@@ -303,24 +321,25 @@ pemetaan yang sama**. Jika input memakai `[PERUSAHAAN]`, output juga harus
 
 ### Format JSONL
 
-Task ekstraksi (satu baris per bagian CV, bukan per CV penuh):
+Task ekstraksi CV v4 (satu baris per bagian CV, selaras wrapper `{"items": [...]}` + `confidence` + `source_snippet` di `workers/src/sections.ts`):
 
 ```jsonl
-{"task":"cv_extract_experiences","messages":[{"role":"system","content":"Anda mengekstrak data dari SATU bagian CV. Output hanya JSON sesuai schema. Jangan menambah fakta. Gunakan null bila ragu."},{"role":"user","content":"BAGIAN: experiences\nSCHEMA: {...}\nTEKS CV:\n\"\"\"...\"\"\""},{"role":"assistant","content":"{\"experiences\":[{\"company\":\"[PERUSAHAAN]\",\"title\":\"Software Engineer\",\"employment_type\":\"full_time\",\"start_date\":\"2022-01\",\"end_date\":null,\"is_current\":true,\"points\":[\"...\"]}]}"}]}
+{"task":"cv_extract_experiences","section":"experiences","messages":[{"role":"system","content":"[TASK: cv.parse]\nAnda adalah mesin ekstraksi data CV..."},{"role":"user","content":"/no_think\nBAGIAN: experiences\nINSTRUKSI: ...\nSCHEMA: {...}\nTEKS CV:\n\"\"\"...\"\"\""},{"role":"assistant","content":"{\"items\":[{\"company\":\"[PERUSAHAAN]\",\"title\":\"Software Engineer\",\"employment_type\":\"full_time\",\"start_date\":\"2022-01-01\",\"end_date\":null,\"is_current\":true,\"description\":null,\"points\":[\"...\"],\"confidence\":0.94,\"source_snippet\":\"[PERUSAHAAN] | Software Engineer...\"}]}"}]}
 ```
 
-Task draf (format lama tetap valid):
+Task ekstraksi lowongan & careers (`dataset-job-v1`), kesiapan karier lintas bidang (`dataset-career-v1`), serta draf (`draft`) masing-masing wajib menyertakan penanda `[TASK: ...]` di `system` prompt dan field `task` di JSONL agar Multi-Task SFT tetap terpisah tegas:
 
 ```jsonl
-{"task":"draft","messages":[{"role":"system","content":"Anda adalah asisten penulisan lamaran kerja. Gunakan hanya fakta pada profil."},{"role":"user","content":"Profil: ...\nLowongan: ...\nBuat draft lamaran."},{"role":"assistant","content":"{\"subject\":\"...\",\"body\":\"...\",\"matching_points\":[],\"missing_requirements\":[],\"facts_to_verify\":[]}"}]}
+{"task":"job_extract","org_key":"agromandiri.id","messages":[{"role":"system","content":"[TASK: job.extract]\n..."},{"role":"user","content":"/no_think\nSUMBER_URL: ...\nSCHEMA: {...}\nHALAMAN_LOWONGAN:\n\"\"\"...\"\"\""},{"role":"assistant","content":"{\"title\":\"Data Analyst\",\"company\":\"PT Agro Mandiri Sejahtera\",\"location\":\"Jakarta Pusat\",\"work_mode\":\"hybrid\",\"salary_min\":null,\"salary_max\":null,\"description\":\"...\",\"url\":\"...\",\"posted_at\":\"2026-11-10T00:00:00.000Z\",\"apply_channel\":\"portal\",\"hr_email\":null}"}]}
+{"task":"career_readiness","profile_id":"prof-0001","is_cross_job":true,"messages":[{"role":"system","content":"[TASK: career.readiness]\n..."},{"role":"user","content":"/no_think\nTARGET_ROLE: Data Analyst\nSCHEMA: {...}\nPROFIL_TERVERIFIKASI:{...}"},{"role":"assistant","content":"{\"target_role\":\"Data Analyst\",\"evidence\":[...],\"gaps\":[...],\"prep_steps\":[...],\"cross_job_notes\":\"...\"}"}]}
 ```
 
 Aturan:
 
 - Satu baris = satu contoh, `task` wajib ada.
-- Output assistant harus JSON valid sesuai schema.
-- Jangan mencampur task tanpa penanda.
-- Simpan versi: `dataset-cv-v1.jsonl`, `dataset-draft-v1.jsonl`.
+- Output assistant harus JSON valid sesuai schema (`Training/schemas/`).
+- Jangan mencampur task tanpa penanda `[TASK: ...]`.
+- Versi aktif di repo: `dataset-cv-v4-*.jsonl`, `dataset-job-v1-*.jsonl`, `dataset-career-v1-*.jsonl`, `dataset-embedding-v1-*.jsonl`.
 
 ### Pembagian Data
 
@@ -517,15 +536,31 @@ Catatan khusus ekstraksi:
 - **Kunci schema** selama training. Perubahan schema = dataset baru = eval baru.
 - Simpan `chat_template` Qwen3 apa adanya; jangan menambah token khusus.
 
-### Contoh Alur dengan LLaMA-Factory
+### Alur Multi-Task SFT di Google Colab (`Training/train_colab.py`)
+
+Karena container Ollama VM dibatasi `mem_limit: 5g`, strategi default menggunakan **1 model Multi-Task Q4_K_M (`lamar-all:q4`)** yang melatih `cv_parse` + `job_extract` + `career_readiness` dengan penanda `[TASK: ...]` di system prompt. Tersedia juga `--task <nama_task>` bila ingin eksperimen satu task saja:
+
+```bash
+# Di Google Colab (GPU T4)
+!pip install -q unsloth
+!python Training/train_colab.py --task all --stage train --limit 30 --epochs 1   # smoke test
+!python Training/train_colab.py --task all --stage train                         # full train (3 epoch)
+!python Training/train_colab.py --task all --stage export
+!python Training/train_colab.py --task all --stage gguf
+```
+
+Untuk verifikasi dataset secara lokal tanpa GPU: `python3 Training/train_colab.py --task all --dry-run`.
+
+Jika ingin melatih manual dengan LLaMA-Factory sebagai alternatif:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install llamafactory
 
 # data/dataset_info.json
-# { "lamar_cv": { "file_name": "dataset-cv-v1.jsonl" },
-#   "lamar_draft": { "file_name": "dataset-draft-v1.jsonl" } }
+# { "lamar_cv": { "file_name": "dataset-cv-v4-train.jsonl" },
+#   "lamar_job": { "file_name": "dataset-job-v1-train.jsonl" },
+#   "lamar_career": { "file_name": "dataset-career-v1-train.jsonl" } }
 
 llamafactory-cli train configs/qwen3-4b-cv-qlora.yaml
 ```
@@ -604,14 +639,20 @@ Jangan pernah mengganti model produksi langsung tanpa eval yang terdokumentasi.
 
 ## Fine-tune Embedding
 
-Untuk matching, fine-tune embedding biasanya memberi dampak lebih besar daripada
-fine-tune LLM.
+Untuk matching (termasuk skenario *cross-job* berbasis skill/proyek/sertifikasi), fine-tune embedding memberi dampak lebih besar daripada fine-tune LLM.
 
-- Model dasar: `bge-m3` (multilingual) atau `multilingual-e5-small` (CPU-friendly).
-- Data: pasangan (profil, lowongan) dengan label relevan/tidak relevan.
-- Label dari perilaku user: lamaran yang dikirim = positif.
-- Loss: triplet atau contrastive.
-- Konversi ke ONNX agar tetap cepat di CPU.
+- Model dasar: `intfloat/multilingual-e5-small` (CPU-friendly, default) atau `BAAI/bge-m3` (multilingual).
+- Data: triplet `(anchor: profil, positive: lowongan cocok, negative: lowongan tidak cocok)` di `Training/data/dataset-embedding-v1-*.jsonl` (dibuat oleh `Training/data/gen_career_readiness.py`).
+- Loss: `MultipleNegativesRankingLoss` / triplet loss.
+- Script Colab & export ONNX (+ kuantisasi INT8 CPU):
+
+```bash
+!pip install -q sentence-transformers optimum[onnxruntime]
+!python Training/train_embedding_colab.py --stage train --epochs 3
+!python Training/train_embedding_colab.py --stage onnx --quantize
+```
+
+Evaluasi lokal CPU memakai `Training/eval/eval_embedding.py` (gate: `triplet_accuracy >= 0.90`, `cross_job_triplet_accuracy >= 0.85`, `mrr@10 >= 0.75`).
 
 Jalankan fine-tune embedding **sebelum** mempertimbangkan fine-tune LLM.
 

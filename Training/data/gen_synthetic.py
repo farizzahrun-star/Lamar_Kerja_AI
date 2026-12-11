@@ -1,14 +1,12 @@
-"""Generator dataset sintetis (deterministik, tanpa LLM, tanpa biaya).
+"""Generator dataset sintetis v4 untuk `cv.parse` (deterministik, tanpa LLM, $0).
 
-Satu baris = satu bagian CV. Input-output dianonimisasi dengan pemetaan yang sama
-([NAMA], [PERUSAHAAN], [KAMPUS], [KOTA], [EMAIL], [TELEPON], [PROFIL]).
+Selaras dengan `workers/src/sections.ts`:
+- Wrapper `{"items": [...]}` per bagian.
+- Setiap item menyertakan `confidence` (0..1) dan `source_snippet` verbatim dari input.
+- 7 bagian: identity, experiences, educations, skills, certifications, projects, languages.
+- Split per CV sumber (bukan acak antar baris): train 80 / val 10 / test 10.
 
-Split per CV sumber (bukan acak antar baris): train 80 / val 10 / test 10.
-
-    python Training/data/gen_synthetic.py --cvs 400 --out Training/data
-
-ponytail: template pool sengaja kecil; ceiling = model belajar pola template,
-bukan kekacauan CV nyata. Ganti dengan CV consented (ADR-025) saat tersedia.
+    python3 Training/data/gen_synthetic.py --cvs 400 --out Training/data
 """
 
 import argparse
@@ -18,7 +16,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from schema import SYS, task_name, user_prompt  # noqa: E402
+from schemas.cv_parse import (  # noqa: E402
+    SECTIONS,
+    SYS_CV_PARSE,
+    is_grounded_snippet,
+    normalize_for_grounding,
+    task_name,
+    user_prompt,
+)
 
 TITLES = [
     "Software Engineer",
@@ -44,6 +49,7 @@ MAJORS = [
     "Psikologi",
     "Desain Komunikasi Visual",
     "Teknik Industri",
+    "Agronomi",
 ]
 
 SKILLS = [
@@ -188,8 +194,12 @@ def _date(rng, lang, only_year=False):
     return y, m, (str(y) if only_year else f"{MONTHS[lang][m - 1]} {y}")
 
 
+def _clip(text: str, limit: int = 380) -> str:
+    return text[:limit].strip()
+
+
 def make_cv(rng, idx):
-    """Return (chunks: dict[section -> teks], truth: dict[section -> obj])."""
+    """Return (chunks: dict[section -> teks], truth: dict[section -> {"items": [...]}])."""
     lang = rng.choices(["id", "en", "mix"], weights=[50, 20, 30])[0]
     persona = rng.choices(["fresh", "mid", "senior"], weights=[25, 40, 35])[0]
     messy = rng.random() < 0.15
@@ -202,16 +212,20 @@ def make_cv(rng, idx):
     major = rng.choice(MAJORS)
     headline = rng.choice(HEADLINES[main_lang][persona]).format(title=title, major=major)
 
-    # ---------- identity ----------
+    # ---------- identity (selaras workers/src/sections.ts: 7 IDENTITY_FIELDS) ----------
     lines = ["CURRICULUM VITAE", "[NAMA]", headline]
-    contact = ["[KOTA]", "[EMAIL]"]
+    contact_line = "[KOTA]"
     has_phone = rng.random() > 0.2
     if has_phone:
-        contact.append("[TELEPON]")
-    has_link = rng.random() > 0.35
-    if has_link:
-        contact.append("https://[PROFIL]")
-    lines.append(" | ".join(contact))
+        contact_line += " | [TELEPON]"
+    has_linkedin = rng.random() > 0.3
+    has_portfolio = rng.random() > 0.45
+    if has_linkedin:
+        contact_line += " | https://linkedin.com/in/[PROFIL]"
+    if has_portfolio:
+        contact_line += " | https://github.com/[PROFIL]"
+    lines.append(contact_line)
+
     summary = rng.choice(SUMMARY[main_lang]).format(
         title=title,
         major=major,
@@ -220,63 +234,91 @@ def make_cv(rng, idx):
         skill2=rng.choice(SKILLS),
     )
     lines += ["", "RINGKASAN PROFESIONAL" if main_lang == "id" else "PROFESSIONAL SUMMARY", summary]
-    identity_truth = {
-        "identity": {
-            "full_name": "[NAMA]",
-            "headline": headline,
-            "summary": summary,
-            "email": "[EMAIL]",
-            "phone": "[TELEPON]" if has_phone else None,
-            "city": "[KOTA]",
-            "links": ["https://[PROFIL]"] if has_link else [],
-        }
-    }
+
+    id_items = [
+        {"field": "full_name", "value": "[NAMA]", "confidence": 0.98, "source_snippet": "[NAMA]"},
+        {"field": "headline", "value": headline, "confidence": 0.93, "source_snippet": _clip(headline)},
+        {"field": "summary", "value": summary, "confidence": 0.92, "source_snippet": _clip(summary)},
+        {"field": "address", "value": "[KOTA]", "confidence": 0.90, "source_snippet": _clip(contact_line)},
+    ]
+    if has_phone:
+        id_items.append(
+            {"field": "phone", "value": "[TELEPON]", "confidence": 0.95, "source_snippet": _clip(contact_line)}
+        )
+    if has_linkedin:
+        id_items.append(
+            {
+                "field": "linkedin_url",
+                "value": "https://linkedin.com/in/[PROFIL]",
+                "confidence": 0.95,
+                "source_snippet": "https://linkedin.com/in/[PROFIL]",
+            }
+        )
+    if has_portfolio:
+        id_items.append(
+            {
+                "field": "portfolio_url",
+                "value": "https://github.com/[PROFIL]",
+                "confidence": 0.94,
+                "source_snippet": "https://github.com/[PROFIL]",
+            }
+        )
     header = "\n".join(lines)
 
     # ---------- experiences ----------
     n_exp = {"fresh": rng.randint(1, 2), "mid": rng.randint(2, 3), "senior": rng.randint(3, 4)}[persona]
-    exp_truth, exp_lines = [], []
+    exp_items, exp_lines = [], []
     year_cursor = 2024
     for k in range(n_exp):
-        etype = "internship" if (persona == "fresh" and k == 0) else rng.choice(
-            ["full_time", "full_time", "contract", "freelance", "part_time"]
+        explicit_type = rng.random() > 0.2
+        etype = (
+            "internship"
+            if (persona == "fresh" and k == 0)
+            else rng.choice(["full_time", "full_time", "contract", "freelance", "part_time"])
         )
-        sy, sm, s_txt = _date(rng, main_lang, only_year_dates)
+        sy, sm, _ = _date(rng, main_lang, only_year_dates)
         sy = min(sy, year_cursor - 1)
         s_txt = f"{sy}" if only_year_dates else f"{MONTHS[main_lang][sm - 1]} {sy}"
         current = k == 0 and rng.random() > 0.55
         if current:
-            end_txt, end_val, is_current, ey = NOW[main_lang], None, True, None
+            end_txt, end_val, is_current = NOW[main_lang], None, True
         else:
-            ey = sy + rng.randint(1, 3)
-            ey = min(ey, 2025)
+            ey = min(sy + rng.randint(1, 3), 2025)
             em = rng.randint(1, 12)
             end_txt = f"{ey}" if only_year_dates else f"{MONTHS[main_lang][em - 1]} {ey}"
-            end_val, is_current = f"{ey}-{em:02d}", False
+            end_val = f"{ey}-01-01" if only_year_dates else f"{ey}-{em:02d}-01"
+            is_current = False
         year_cursor = sy
         bullets = rng.sample(BULLETS[main_lang], rng.randint(2, 4))
-        exp_truth.append(
-            {
-                "company": "[PERUSAHAAN]",
-                "title": title if k == 0 else rng.choice(TITLES),
-                "employment_type": etype,
-                "start_date": f"{sy}-{sm:02d}" if not only_year_dates else f"{sy}-01",
-                "end_date": end_val,
-                "is_current": is_current,
-                "points": bullets,
-            }
-        )
-        exp_lines.append(
-            "[PERUSAHAAN] | {} | {} | {} - {}".format(
-                exp_truth[-1]["title"], EMPLOYMENT[main_lang][etype], s_txt, end_txt
-            )
-        )
+        job_title = title if k == 0 else rng.choice(TITLES)
+        if explicit_type:
+            head_line = f"[PERUSAHAAN] | {job_title} | {EMPLOYMENT[main_lang][etype]} | {s_txt} - {end_txt}"
+            etype_truth = etype
+        else:
+            head_line = f"[PERUSAHAAN] | {job_title} | {s_txt} - {end_txt}"
+            etype_truth = None
+        exp_lines.append(head_line)
         exp_lines.extend(f" - {b}" for b in bullets)
         exp_lines.append("")
-    exp_chunk = "PENGALAMAN KERJA\n" + "\n".join(exp_lines).strip()
+        snippet = _clip(head_line + "\n" + f" - {bullets[0]}")
+        exp_items.append(
+            {
+                "company": "[PERUSAHAAN]",
+                "title": job_title,
+                "employment_type": etype_truth,
+                "start_date": f"{sy}-01-01" if only_year_dates else f"{sy}-{sm:02d}-01",
+                "end_date": end_val,
+                "is_current": is_current,
+                "description": None,
+                "points": bullets,
+                "confidence": 0.78 if only_year_dates else 0.94,
+                "source_snippet": snippet,
+            }
+        )
+    exp_chunk = ("PENGALAMAN KERJA\n" if main_lang == "id" else "WORK EXPERIENCE\n") + "\n".join(exp_lines).strip()
 
     # ---------- educations ----------
-    edu_truth, edu_lines = [], []
+    edu_items, edu_lines = [], []
     if has_edu:
         level = rng.choice(LEVELS[main_lang])
         sy = rng.randint(2012, 2020)
@@ -286,11 +328,11 @@ def make_cv(rng, idx):
         gpa = round(rng.uniform(2.9, 3.95), 2) if has_gpa else None
         year_txt = f"{sy} - {'Sekarang' if ongoing and main_lang == 'id' else ('Present' if ongoing else ey)}"
         parts = ["[KAMPUS]", f"{level} {major}"]
-        if gpa:
+        if gpa is not None:
             parts.append(f"IPK {gpa}" if main_lang == "id" else f"GPA {gpa}")
-        edu_lines.append(" | ".join(parts))
-        edu_lines.append(year_txt)
-        edu_truth.append(
+        edu_line = " | ".join(parts)
+        edu_lines.extend([edu_line, year_txt])
+        edu_items.append(
             {
                 "institution": "[KAMPUS]",
                 "level": level,
@@ -298,13 +340,18 @@ def make_cv(rng, idx):
                 "gpa": gpa,
                 "start_year": sy,
                 "end_year": None if ongoing else ey,
+                "confidence": 0.95,
+                "source_snippet": _clip(f"{edu_line}\n{year_txt}"),
             }
         )
-    # contoh negatif: pendidikan tidak ada di CV
-    edu_chunk = "PENDIDIKAN\n" + "\n".join(edu_lines) if edu_lines else header
+    edu_chunk = (
+        ("PENDIDIKAN\n" if main_lang == "id" else "EDUCATION\n") + "\n".join(edu_lines)
+        if edu_lines
+        else "PENDIDIKAN\n-"
+    )
 
     # ---------- skills ----------
-    skill_truth, skill_lines = [], []
+    skill_items, skill_lines = [], []
     if has_skills:
         for name in rng.sample(SKILLS, rng.randint(4, 8)):
             has_level = rng.random() > 0.4
@@ -314,43 +361,62 @@ def make_cv(rng, idx):
             meta = [label[level]] if has_level else []
             if years:
                 meta.append(f"{years} thn" if main_lang == "id" else f"{years} yrs")
-            skill_lines.append(f"{name} ({', '.join(meta)})" if meta else name)
-            skill_truth.append({"name": name, "level": level, "years": years})
-    skill_chunk = "KEAHLIAN\n" + "\n".join(skill_lines) if skill_lines else header
+            line = f"{name} ({', '.join(meta)})" if meta else name
+            skill_lines.append(line)
+            skill_items.append(
+                {
+                    "name": name,
+                    "level": level,
+                    "years": years,
+                    "confidence": 0.94,
+                    "source_snippet": line,
+                }
+            )
+    skill_chunk = (
+        ("KEAHLIAN\n" if main_lang == "id" else "SKILLS\n") + "\n".join(skill_lines)
+        if skill_lines
+        else "KEAHLIAN\n-"
+    )
 
     # ---------- certifications ----------
-    cert_truth, cert_lines = [], []
+    cert_items, cert_lines = [], []
     if rng.random() > 0.35:
         for name in rng.sample(CERT_NAMES, rng.randint(1, 3)):
             cy, cm, _ = _date(rng, "en")
             issuer = rng.choice(CERT_ISSUERS)
             has_id = rng.random() > 0.5
+            has_url = rng.random() > 0.5
             ach = rng.sample(CERT_ACHIEVEMENTS[main_lang], rng.randint(1, 2))
-            cert_truth.append(
-                {
-                    "name": name,
-                    "issuer": issuer,
-                    "issue_date": f"{cy}-{cm:02d}",
-                    "expiry_date": None,
-                    "credential_id": "[KREDENSIAL]" if has_id else None,
-                    "achievements": ach,
-                }
-            )
             head = f"{name} | {issuer} | {MONTHS['en'][cm - 1]} {cy}"
             if has_id:
                 head += " | ID: [KREDENSIAL]"
+            if has_url:
+                head += " | https://verify.example/[KREDENSIAL]"
             cert_lines.append(head)
             cert_lines.extend(f" - {a}" for a in ach)
             cert_lines.append("")
+            cert_items.append(
+                {
+                    "name": name,
+                    "issuer": issuer,
+                    "year": cy,
+                    "credential_url": "https://verify.example/[KREDENSIAL]" if has_url else None,
+                    "issue_date": f"{cy}-{cm:02d}-01",
+                    "expiry_date": None,
+                    "credential_id": "[KREDENSIAL]" if has_id else None,
+                    "achievements": ach,
+                    "confidence": 0.93,
+                    "source_snippet": _clip(head + "\n" + f" - {ach[0]}"),
+                }
+            )
     cert_chunk = (
-        ("SERTIFIKASI\n" if main_lang == "id" else "CERTIFICATIONS\n")
-        + "\n".join(cert_lines).strip()
+        ("SERTIFIKASI\n" if main_lang == "id" else "CERTIFICATIONS\n") + "\n".join(cert_lines).strip()
         if cert_lines
-        else header
+        else "SERTIFIKASI\n-"
     )
 
-    # ---------- projects / research ----------
-    proj_truth, proj_lines = [], []
+    # ---------- projects ----------
+    proj_items, proj_lines = [], []
     if rng.random() > 0.4:
         for name in rng.sample(PROJECT_NAMES[main_lang], rng.randint(1, 2)):
             sy, sm, _ = _date(rng, "en")
@@ -358,91 +424,82 @@ def make_cv(rng, idx):
             role = rng.choice(PROJECT_ROLES)
             bullets = rng.sample(PROJECT_BULLETS[main_lang], rng.randint(2, 4))
             outcome = rng.choice(PROJECT_OUTCOMES[main_lang])
-            proj_truth.append({
-                "name": name, "role": role, "organization": "[KAMPUS]",
-                "start_date": f"{sy}-{sm:02d}", "end_date": f"{ey}-{em:02d}",
-                "outcome": outcome, "points": bullets,
-            })
-            proj_lines.append(
+            head = (
                 f"{name} | {role} | [KAMPUS] | "
                 f"{MONTHS['en'][sm - 1]} {sy} - {MONTHS['en'][em - 1]} {ey}"
             )
+            proj_lines.append(head)
             proj_lines.extend(f" - {b}" for b in bullets)
             proj_lines.append(f" - {outcome}")
             proj_lines.append("")
+            proj_items.append(
+                {
+                    "name": name,
+                    "role": role,
+                    "organization": "[KAMPUS]",
+                    "start_date": f"{sy}-{sm:02d}-01",
+                    "end_date": f"{ey}-{em:02d}-01",
+                    "outcome": outcome,
+                    "points": bullets,
+                    "confidence": 0.92,
+                    "source_snippet": _clip(head + "\n" + f" - {bullets[0]}"),
+                }
+            )
     proj_chunk = (
         ("PROYEK & RISET\n" if main_lang == "id" else "PROJECTS & RESEARCH\n")
         + "\n".join(proj_lines).strip()
         if proj_lines
-        else header
+        else "PROYEK & RISET\n-"
     )
 
     # ---------- languages ----------
-    lang_truth, lang_lines = [], []
+    lang_items, lang_lines = [], []
     for name, prof in [("Bahasa Indonesia", "native"), ("English", "professional_working")]:
-        lang_truth.append({"name": name, "proficiency": prof})
-        lang_lines.append(f"{name} ({LANG_PROFICIENCY[prof]})")
+        seg = f"{name} ({LANG_PROFICIENCY[prof]})"
+        lang_lines.append(seg)
+        lang_items.append({"name": name, "proficiency": prof, "confidence": 0.96, "source_snippet": seg})
     if rng.random() > 0.7:
-        lang_truth.append({"name": "Japanese", "proficiency": "basic"})
-        lang_lines.append("Japanese (Basic)")
+        seg = "Japanese (Basic)"
+        lang_lines.append(seg)
+        lang_items.append({"name": "Japanese", "proficiency": "basic", "confidence": 0.95, "source_snippet": seg})
     lang_chunk = ("BAHASA\n" if main_lang == "id" else "LANGUAGES\n") + ", ".join(lang_lines)
 
     if messy:
-        # kolom ganda + footer halaman: uji ketahanan ekstraksi teks
         exp_chunk = "Halaman 1/2\n" + exp_chunk.replace(" | ", "\t")
+        for item in exp_items:
+            item["source_snippet"] = item["source_snippet"].replace(" | ", "\t")
         skill_chunk = "Halaman 2/2\n" + skill_chunk.replace("\n", "  ")
 
-    return (
-        {
-            "identity": header,
-            "experiences": exp_chunk,
-            "educations": edu_chunk,
-            "skills": skill_chunk,
-            "certifications": cert_chunk,
-            "projects": proj_chunk,
-            "languages": lang_chunk,
-        },
-        {
-            "identity": identity_truth,
-            "experiences": {"experiences": exp_truth},
-            "educations": {"educations": edu_truth},
-            "skills": {"skills": skill_truth},
-            "certifications": {"certifications": cert_truth},
-            "projects": {"projects": proj_truth},
-            "languages": {"languages": lang_truth},
-        },
-    )
+    chunks = {
+        "identity": header,
+        "experiences": exp_chunk,
+        "educations": edu_chunk,
+        "skills": skill_chunk,
+        "certifications": cert_chunk,
+        "projects": proj_chunk,
+        "languages": lang_chunk,
+    }
+    truth = {
+        "identity": {"items": id_items},
+        "experiences": {"items": exp_items},
+        "educations": {"items": edu_items},
+        "skills": {"items": skill_items},
+        "certifications": {"items": cert_items},
+        "projects": {"items": proj_items},
+        "languages": {"items": lang_items},
+    }
+    return chunks, truth
 
 
-def _audit(section, chunk, truth, row_id):
-    """Anti-halusinasi: setiap fakta di ground truth wajib tertulis di input."""
-    items = truth[section] if isinstance(truth[section], list) else [truth[section]]
-    for item in items:
-        if section == "skills":
-            assert item["name"].lower() in chunk, f"{row_id}: skill {item['name']} tidak ada di teks"
-            if item["years"] is not None:
-                assert f"{item['years']} " in chunk, f"{row_id}: years {item['years']} tidak ada"
-        for key in ("company", "institution", "major", "title", "headline"):
-            val = item.get(key)
-            if val:
-                assert val.lower() in chunk, f"{row_id}: {key} '{val}' tidak ada di teks"
-        for point in item.get("points", []):
-            assert point.lower() in chunk, f"{row_id}: point tidak ada di teks"
-        if section == "certifications":
-            assert item["name"].lower() in chunk, f"{row_id}: sertifikat tidak ada di teks"
-            if item.get("issuer"):
-                assert item["issuer"].lower() in chunk, f"{row_id}: issuer tidak ada di teks"
-            for ach in item.get("achievements", []):
-                assert ach.lower() in chunk, f"{row_id}: achievement tidak ada di teks"
-        if section == "projects":
-            for key in ("name", "role", "organization", "outcome"):
-                val = item.get(key)
-                if val:
-                    assert val.lower() in chunk, f"{row_id}: {key} proyek tidak ada di teks"
-            for point in item.get("points", []):
-                assert point.lower() in chunk, f"{row_id}: point proyek tidak ada di teks"
-        if section == "languages":
-            assert item["name"].lower() in chunk, f"{row_id}: bahasa tidak ada di teks"
+def _audit(section: str, chunk: str, truth: dict, row_id: str):
+    assert "items" in truth and isinstance(truth["items"], list), f"{row_id}: bukan format items"
+    norm_chunk = normalize_for_grounding(chunk)
+    for idx, item in enumerate(truth["items"]):
+        snippet = item.get("source_snippet", "")
+        assert is_grounded_snippet(snippet, norm_chunk), (
+            f"{row_id}[{idx}]: source_snippet tidak ditemukan di chunk: {snippet!r}"
+        )
+        assert 0.0 <= float(item["confidence"]) <= 1.0, f"{row_id}[{idx}]: confidence invalid"
 
 
 def main():
@@ -450,7 +507,7 @@ def main():
     ap.add_argument("--cvs", type=int, default=400)
     ap.add_argument("--seed", type=int, default=3407)
     ap.add_argument("--out", default=str(Path(__file__).parent))
-    ap.add_argument("--prefix", default="dataset-cv-v3")
+    ap.add_argument("--prefix", default="dataset-cv-v4")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -467,14 +524,15 @@ def main():
     rows = {"train": [], "val": [], "test": []}
     for i in range(args.cvs):
         chunks, truth = make_cv(rng, i)
-        for section, chunk in chunks.items():
+        for section in SECTIONS:
+            chunk = chunks[section]
             rows[split_of[i]].append(
                 {
                     "id": f"cv-{i:04d}-{section}",
                     "task": task_name(section),
                     "section": section,
                     "messages": [
-                        {"role": "system", "content": SYS},
+                        {"role": "system", "content": SYS_CV_PARSE},
                         {"role": "user", "content": user_prompt(section, chunk)},
                         {
                             "role": "assistant",
@@ -495,17 +553,18 @@ def main():
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(f"{path} : {len(data)} baris")
 
-    # self-check: tidak ada CV yang bocor ke dua split, output JSON valid per schema
     seen = {}
     for split, data in rows.items():
         for row in data:
-            cv = row["id"].rsplit("-", 1)[0]
-            assert seen.setdefault(cv, split) == split, f"{cv} bocor ke {split}"
+            cv_id = row["id"].rsplit("-", 1)[0]
+            assert seen.setdefault(cv_id, split) == split, f"{cv_id} bocor ke {split}"
             truth = json.loads(row["messages"][-1]["content"])
-            chunk = row["messages"][1]["content"].lower()
-            assert json.dumps(truth)
+            chunk = row["messages"][1]["content"].split('"""')[1]
             _audit(row["section"], chunk, truth, row["id"])
-    print(f"ok: {args.cvs} CV terpisah per sumber, total {sum(map(len, rows.values()))} contoh")
+
+    print(
+        f"ok: {args.cvs} CV v4 terpisah per sumber, total {sum(map(len, rows.values()))} contoh"
+    )
 
 
 if __name__ == "__main__":

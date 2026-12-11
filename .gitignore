@@ -21,7 +21,7 @@ coverage/
 *.sqlite3
 uploads/
 storage/
-data/
+/data/
 browser-profiles/
 .pnpm-store/
 
