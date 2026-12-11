@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   buildKeepaliveRequest,
+  isSoftMode,
   loadEnvFiles,
   parseEnvContent,
   pingSupabase,
@@ -179,5 +180,14 @@ describe("pingSupabase", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sleepMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("isSoftMode", () => {
+  it("hanya aktif untuk flag --soft yang persis", () => {
+    expect(isSoftMode(["--soft"])).toBe(true);
+    expect(isSoftMode(["--soft", "--help"])).toBe(true);
+    expect(isSoftMode([])).toBe(false);
+    expect(isSoftMode(["--softly"])).toBe(false);
   });
 });

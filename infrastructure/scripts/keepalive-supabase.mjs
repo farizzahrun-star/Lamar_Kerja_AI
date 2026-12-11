@@ -266,16 +266,27 @@ function printLog(level, event, data = {}) {
 function printHelp() {
   process.stdout.write(
     [
-      "Penggunaan: node infrastructure/scripts/keepalive-supabase.mjs",
+      "Penggunaan: node infrastructure/scripts/keepalive-supabase.mjs [--soft]",
       "",
       "Melakukan ping ringan ke Supabase PostgREST (SELECT ... LIMIT 1) agar",
       "project free tier tidak ter-pause karena tidak aktif.",
+      "",
+      "Opsi:",
+      "  --soft  Log kegagalan tetapi tetap keluar dengan kode 0 (dipakai hook `pnpm dev`).",
       "",
       "Env wajib: SUPABASE_URL, SUPABASE_SECRET_KEY (dimuat otomatis dari .env / apps/web/.env.local).",
       "Env opsional: SUPABASE_KEEPALIVE_TABLE (default: profiles), SUPABASE_KEEPALIVE_SELECT (default: user_id).",
       "",
     ].join("\n"),
   );
+}
+
+/**
+ * Mode `--soft` dipakai hook `pnpm dev`: kegagalan ping hanya dicatat sebagai
+ * log, tidak boleh menggagalkan dev server.
+ */
+export function isSoftMode(argv = process.argv.slice(2)) {
+  return argv.includes("--soft");
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -310,6 +321,9 @@ if (invokedDirectly) {
     printLog("error", "supabase.keepalive.failed", {
       message: error instanceof Error ? error.message : String(error),
     });
-    process.exitCode = 1;
+
+    if (!isSoftMode()) {
+      process.exitCode = 1;
+    }
   });
 }

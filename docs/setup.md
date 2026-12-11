@@ -279,6 +279,50 @@ BACKUP_ENCRYPTION_KEY=
 Migration tidak lewat script npm: terapkan SQL di `migrations/` memakai Supabase
 MCP `apply_migration` atau Supabase CLI, lalu generate ulang tipe database.
 
+## Keepalive Supabase
+
+Project Supabase free tier di-pause setelah ±7 hari tanpa aktivitas. Supaya
+project tidak ter-pause, keepalive berjalan di dua tempat.
+
+**Cloud (GitHub Actions)** — `.github/workflows/supabase-keepalive.yml`:
+
+- Berjalan harian `02:00 UTC` (09:00 WIB) lewat `schedule`, atau manual lewat
+  `workflow_dispatch`.
+- Workflow berjadwal **hanya dieksekusi dari default branch (`main`)**. Pastikan
+  file ini sudah ter-merge ke `main`, bukan hanya ada di branch kerja.
+- Wajib set repository secrets `SUPABASE_URL` dan `SUPABASE_SECRET_KEY` di
+  Settings → Secrets and variables → Actions. Tanpa keduanya, run terjadwal
+  hanya mencetak notice lalu di-skip.
+- GitHub menonaktifkan workflow berjadwal setelah ±60 hari repo tanpa aktivitas
+  commit. Cek tab Actions secara berkala dan aktifkan kembali bila perlu.
+
+**Lokal (Windows Task Scheduler)** — pengaman tambahan saat mesin dipakai:
+
+```powershell
+$repo = "D:\Private\Aji\fariz\Lamar_Kerja_AI"
+New-Item -ItemType Directory -Force "$repo\infrastructure\.logs" | Out-Null
+$action = New-ScheduledTaskAction -Execute "cmd.exe" `
+  -Argument "/d /c node infrastructure\scripts\keepalive-supabase.mjs >> infrastructure\.logs\keepalive.log 2>&1" `
+  -WorkingDirectory $repo
+$trigger = New-ScheduledTaskTrigger -Daily -At "09:00"
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+Register-ScheduledTask -TaskName "SupabaseKeepalive-LamarKerjaAI" `
+  -Action $action -Trigger $trigger -Settings $settings `
+  -Description "Ping harian Supabase agar free tier tidak ter-pause" -Force
+```
+
+Verifikasi:
+
+```powershell
+Start-ScheduledTask -TaskName "SupabaseKeepalive-LamarKerjaAI"
+Get-ScheduledTaskInfo -TaskName "SupabaseKeepalive-LamarKerjaAI"  # LastTaskResult = 0
+Get-Content infrastructure\.logs\keepalive.log -Tail 5            # supabase.keepalive.ok
+pnpm supabase:keepalive                                          # ping manual
+```
+
+`pnpm dev` juga menjalankan keepalive sekali dengan flag `--soft`: kegagalan
+ping hanya dicatat ke log dan tidak menggagalkan dev server.
+
 ## Local Runner
 
 Local Runner adalah proses terpisah yang berjalan di laptop/PC anggota tim

@@ -2,9 +2,10 @@ name: Supabase Keepalive
 
 on:
   schedule:
-    # Jalankan setiap 3 hari pukul 02:00 UTC (09:00 WIB) agar project Supabase
-    # free tier tidak ter-pause karena tidak aktif selama 7 hari.
-    - cron: "0 2 */3 * *"
+    # Jalankan setiap hari pukul 02:00 UTC (09:00 WIB) agar project Supabase
+    # free tier tidak ter-pause karena tidak aktif selama 7 hari. Jadwal harian
+    # memberi margin bila satu run gagal atau di-skip GitHub.
+    - cron: "0 2 * * *"
   workflow_dispatch:
 
 permissions: {}
