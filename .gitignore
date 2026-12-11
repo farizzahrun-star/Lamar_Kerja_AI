@@ -9,6 +9,7 @@ dist/
 build/
 .next/
 coverage/
+*.tsbuildinfo
 
 # Environment and secrets
 .env
@@ -20,6 +21,9 @@ coverage/
 *.sqlite3
 uploads/
 storage/
+data/
+browser-profiles/
+.pnpm-store/
 
 # Logs and OS files
 *.log
@@ -30,3 +34,4 @@ Thumbs.db
 Training/outputs/
 Training/llama.cpp/
 Training/results/
+*.agents

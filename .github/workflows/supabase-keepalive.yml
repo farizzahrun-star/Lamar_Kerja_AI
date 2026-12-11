@@ -1,0 +1,45 @@
+name: Supabase Keepalive
+
+on:
+  schedule:
+    # Jalankan setiap hari pukul 02:00 UTC (09:00 WIB) agar project Supabase
+    # free tier tidak ter-pause karena tidak aktif selama 7 hari. Jadwal harian
+    # memberi margin bila satu run gagal atau di-skip GitHub.
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    name: Ping Supabase
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Supabase keepalive
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SECRET_KEY:-}" ]; then
+            if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+              echo "::error::Secrets SUPABASE_URL dan SUPABASE_SECRET_KEY wajib diset di Settings -> Secrets and variables -> Actions."
+              exit 1
+            fi
+            echo "::notice::Secrets SUPABASE_URL / SUPABASE_SECRET_KEY belum diset; keepalive terjadwal dilewati."
+            exit 0
+          fi
+
+          node infrastructure/scripts/keepalive-supabase.mjs
