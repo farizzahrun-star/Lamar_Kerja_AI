@@ -158,6 +158,7 @@ export function buildKeepaliveRequest(config) {
   url.searchParams.set("select", config.select);
   url.searchParams.set("limit", "1");
 
+  /** @type {Record<string, string>} */
   const headers = {
     apikey: config.supabaseKey,
     Accept: "application/json",
